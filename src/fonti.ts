@@ -164,7 +164,7 @@ export function dipendenzeVere(): Dipendenze {
       }),
     lanciaCon: (eseguibile, argomenti, ingresso) =>
       new Promise((ok, no) => {
-        const figlio = execFile(eseguibile, argomenti, { timeout: 20_000, maxBuffer: 1024 * 1024, windowsHide: true }, (errore, stdout) =>
+        const figlio = execFile(eseguibile, argomenti, { env: envPerLaCli(), timeout: 20_000, maxBuffer: 1024 * 1024, windowsHide: true }, (errore, stdout) =>
           // Un errore del comando stampa comunque la sua risposta JSON: chi chiama la legge per dire il motivo.
           errore && !String(stdout).trim() ? no(errore) : ok(String(stdout))
         )
@@ -236,9 +236,14 @@ export function argomentiCon(comando: 'item1' | 'scelta' | 'sceltaChat', valori:
   return [...modello.map((a) => (a === '{item}' ? item : a === 'bot:{bot}' ? `bot:${valori.bot}` : a === '{oggetto}' ? String(valori.oggetto) : a)), '--json']
 }
 
+/** Gli eseguibili della CLI da provare, in ordine: le impostazioni, poi la CLI dell'app (macOS, Windows), poi il PATH. */
+export function eseguibiliDa(dip: Dipendenze, percorsoOrca: string, windows = cliDiWindows()): string[] {
+  return [...new Set([percorsoOrca.trim() && espandi(percorsoOrca.trim(), dip.casa), ORCA_APP, ...windows, 'orca'].filter(Boolean))] as string[]
+}
+
 /** L'eseguibile della CLI per un comando fuori dai giri: quello che ha appena risposto ai giri in lettura, o il primo dell'elenco. */
-export function eseguibileBuono(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli): string {
-  const tutti = [...new Set([percorsoOrca.trim() && espandi(percorsoOrca.trim(), dip.casa), ORCA_APP, 'orca'].filter(Boolean))] as string[]
+export function eseguibileBuono(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, windows = cliDiWindows()): string {
+  const tutti = eseguibiliDa(dip, percorsoOrca, windows)
   return mem.buono && tutti.includes(mem.buono) ? mem.buono : tutti[0]
 }
 
@@ -310,7 +315,7 @@ export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno:
  * lascia il dato di prima.
  */
 export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, opzioni: { tutto?: boolean; prioritario?: string; tuttiGliItem?: boolean; quanti?: number } = {}): Promise<CliGrezza> {
-  const tutti = [...new Set([percorsoOrca.trim() && espandi(percorsoOrca.trim(), dip.casa), ORCA_APP, ...cliDiWindows(), 'orca'].filter(Boolean))] as string[]
+  const tutti = eseguibiliDa(dip, percorsoOrca)
   // Il primo comando sceglie l'eseguibile buono: gli altri non riprovano quelli che mancano.
   const eseguibili = mem.buono && tutti.includes(mem.buono) ? [mem.buono, ...tutti.filter((e) => e !== mem.buono)] : tutti
   let bots: any[] = []

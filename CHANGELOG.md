@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed, on Windows: the worker starts with no `APPDATA` or `LOCALAPPDATA`, so every Orca CLI call came back `runtime_unavailable`; they are put back for the CLI. The CLI is also looked for by its full path (`resources\bin\orca.exe` of the running Orca, then the default install folder), because called as `orca` from the app folder it cannot find its command. Thanks to Simple-YU-268 (#3) for both.
+- The choices sent to a bot use the same environment and the same list of executables as the reads.
+- Same capabilities and settings as 0.8.5: no new approval.
+
 ## 0.8.5 — 2026-11-27
 
 - The options of a question in the Queue are buttons, one per line, with the recommended one marked; an item with several questions gets one group per question, and an option's note shows under its label.

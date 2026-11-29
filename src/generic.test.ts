@@ -3,7 +3,7 @@
 // optional state file, the settings, and what the worker reads and launches.
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { cliDiWindows, COMANDI, envPerLaCli, leggiMascotta, leggiSandbox, type Dipendenze } from './fonti'
+import { cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliDa, leggiMascotta, leggiSandbox, memoriaCli, ORCA_APP, type Dipendenze } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, orchestratoreTra, ordinaProgetti, proveFinite, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate } from './worker'
@@ -264,6 +264,18 @@ test('on Windows the CLI is looked for by its full path, because the worker runs
   assert.deepEqual(cliDiWindows('win32', '', '', 'C:\\Users\\pippo'), [cli])
   // Anywhere else nothing is added: the CLI is where `ORCA_APP` says.
   assert.deepEqual(cliDiWindows('linux', '/opt/orca/resources', '/opt/orca/orca', '/home/pippo'), [])
+})
+
+test('one list of executables for the reads and for a choice sent: the setting, the app, the Windows path, then PATH', () => {
+  const dip = finte().dip
+  const win = ['/opt/Orca/resources/bin/orca-win']
+  assert.deepEqual(eseguibiliDa(dip, '', win), [ORCA_APP, ...win, 'orca'])
+  assert.deepEqual(eseguibiliDa(dip, '~/bin/orca', win), [HOME + '/bin/orca', ORCA_APP, ...win, 'orca'])
+  // The executable that answered the reads is the one a choice is sent with, the Windows path included.
+  const mem = memoriaCli()
+  mem.buono = win[0]
+  assert.equal(eseguibileBuono(dip, '', mem, win), win[0])
+  assert.equal(eseguibileBuono(dip, '', memoriaCli(), win), ORCA_APP)
 })
 
 test('worker, nothing configured: a full picture, no state file looked for, read-only commands only', async () => {
