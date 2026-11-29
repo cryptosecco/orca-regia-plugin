@@ -216,7 +216,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
     const nuovo = componi({ adesso, cli, motore, motoreSpento: !percorsoStato, api: { workspaces }, botInArrivo: imp.botAttesi, foto, casa: dip.casa, opzioni: imp, fermo: !imp.animazioni, sandbox })
     nuovo.invioScelte = destinoScelte(nuovo.bot, await caricaBotScelte())
-    nuovo.scelte = await scelteDel(nuovo, conCli && !cli.errore)
+    nuovo.scelte = await scelteDel(nuovo, conCli && !cli.errore && !cli.parte?.parziale)
     quadro = nuovo
     if (!viva) return nuovo
 
@@ -298,7 +298,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
   /**
    * Le scelte inviate che valgono in questo quadro. Con la CLI appena letta si dimenticano quelle di voci
-   * uscite dalla coda o di domande cambiate; senza, si tengono tutte (la coda potrebbe essere vecchia).
+   * uscite dalla coda o di domande cambiate; senza, si tengono tutte (la coda potrebbe essere vecchia): anche quando
+   * `bot list` non ha risposto, perché allora la coda può mancare di interi bot e una scelta già mandata non va scordata.
    */
   async function scelteDel(q: Quadro, coiDatiNuovi: boolean): Promise<Record<string, SceltaInviata>> {
     const tutte = await caricaInviate()

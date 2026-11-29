@@ -3,7 +3,7 @@
 // optional state file, the settings, and what the worker reads and launches.
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliDa, leggiMascotta, leggiSandbox, memoriaCli, ORCA_APP, type Dipendenze } from './fonti'
+import { cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliDa, leggiCliAGiri, leggiMascotta, leggiSandbox, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, type Dipendenze } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, orchestratoreTra, ordinaProgetti, proveFinite, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate } from './worker'
@@ -276,6 +276,396 @@ test('one list of executables for the reads and for a choice sent: the setting, 
   mem.buono = win[0]
   assert.equal(eseguibileBuono(dip, '', mem, win), win[0])
   assert.equal(eseguibileBuono(dip, '', memoriaCli(), win), ORCA_APP)
+})
+
+/**
+ * `bot list` as a hung paired server makes it: the CLI is killed by the deadline (`stato.lenta`, which a test flips; it starts
+ * hung). Every command that also asks the paired servers would hang the same way, so none is a way round: what the panel shows
+ * meanwhile is the last full list.
+ */
+function conListaCheNonRisponde(opzioni: { killed?: boolean } = { killed: true }) {
+  const f = finte()
+  const demo = f.dip.lancia
+  const log: { eseguibile: string; comando: string; scadenza?: number }[] = []
+  const stato = { lenta: true }
+  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
+    const comando = argomenti.filter((a) => a !== '--json').join(' ')
+    log.push({ eseguibile, comando, scadenza: scadenzaMs })
+    if (comando === 'bot list' && stato.lenta) throw Object.assign(new Error('Command failed'), opzioni.killed ? { killed: true, signal: 'SIGTERM' } : { code: 'ENOENT' })
+    return demo(eseguibile, argomenti, scadenzaMs)
+  }
+  return { f, log, stato }
+}
+const botsLocali = () => (demoCli(NOW) as any)['bot list'].bots as any[]
+
+test('a `bot list` that hangs does not take the panel down: the last full list shows, the notice says why, and it is asked again in the background a minute later', async () => {
+  const { f, log, stato } = conListaCheNonRisponde()
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  // The first round: `bot list` answers, and its list is kept.
+  stato.lenta = false
+  const cero = await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  assert.equal(cero.parziale, undefined)
+  // Then it hangs. The next round asks it once, with its deadline, and is killed.
+  stato.lenta = true
+  ora += 4000
+  const uno = await leggiCliAGiri(f.dip, '', mem, { quanti: 1, scadenzaBotMs: 3000 })
+  assert.deepEqual(uno.bots.map((b: any) => b.id).sort(), botsLocali().map((b) => b.id).sort())
+  assert.deepEqual(uno.parziale, { secondi: 3, da: NOW })
+  assert.deepEqual(log.filter((l) => l.comando === 'bot list').map((l) => l.scadenza).slice(-1), [3000])
+  // The bots' own items, work and chats still come: the rest of the round ran.
+  assert.ok(log.some((l) => l.comando.startsWith('bot item list --bot ')))
+  // The next rounds (every 4 s) do not pay the deadline again, and the notice stays.
+  const antes = log.filter((l) => l.comando === 'bot list').length
+  ora += 4000
+  const due = await leggiCliAGiri(f.dip, '', mem, { quanti: 1, scadenzaBotMs: 3000 })
+  assert.equal(log.filter((l) => l.comando === 'bot list').length, antes)
+  assert.deepEqual(due.parziale, { secondi: 3, da: NOW })
+  // A minute after it was killed the full list is asked for again IN THE BACKGROUND: the round does not wait for it.
+  ora += RIPROVA_BOT_MS
+  stato.lenta = false
+  const tre = await leggiCliAGiri(f.dip, '', mem, { quanti: 1, scadenzaBotMs: 3000 })
+  assert.equal(log.filter((l) => l.comando === 'bot list').length, antes + 1)
+  assert.deepEqual(tre.parziale, { secondi: 3, da: NOW })
+  // It answered: the next round has the full list and no notice, and does not ask a third time.
+  await mem.sonda
+  ora += 4000
+  const quattro = await leggiCliAGiri(f.dip, '', mem, { quanti: 1 })
+  assert.equal(quattro.parziale, undefined)
+  assert.equal(mem.lista, null)
+  assert.equal(log.filter((l) => l.comando === 'bot list').length, antes + 1)
+  // A background try that is killed again keeps the old list and the notice, and waits another minute.
+  const otra = conListaCheNonRisponde()
+  const m2 = memoriaCli()
+  let ora2 = NOW
+  otra.f.dip.adesso = () => ora2
+  otra.stato.lenta = false
+  await leggiCliAGiri(otra.f.dip, '', m2, { tutto: true })
+  otra.stato.lenta = true
+  ora2 += 4000
+  await leggiCliAGiri(otra.f.dip, '', m2, { tutto: true })
+  ora2 += RIPROVA_BOT_MS
+  await leggiCliAGiri(otra.f.dip, '', m2, { quanti: 1 })
+  await m2.sonda
+  assert.equal(m2.ultima?.nuova, false)
+  assert.equal(m2.lista?.quando, ora2)
+  assert.deepEqual((await leggiCliAGiri(otra.f.dip, '', m2, { quanti: 1 })).parziale, { secondi: 10, da: NOW })
+})
+
+test('the retry of a hung bot list never holds a round: the round returns while the retry is still pending', async () => {
+  const { f, stato } = conListaCheNonRisponde()
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  stato.lenta = false
+  await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  stato.lenta = true
+  ora += 4000
+  await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  const real = f.dip.lancia
+  // From now on bot list hangs for good (never answers); the rest answers.
+  f.dip.lancia = (e, a, s) => (a.includes('list') && a[0] === 'bot' && a.length <= 3 ? new Promise<string>(() => {}) : real(e, a, s))
+  ora += RIPROVA_BOT_MS
+  const ronda = await Promise.race([leggiCliAGiri(f.dip, '', mem, { quanti: 1 }), new Promise<string>((r) => setTimeout(() => r('held'), 1500))])
+  assert.notEqual(ronda, 'held')
+  assert.ok(mem.sonda, 'the retry is running in the background')
+})
+
+test('a `bot list` killed by its deadline is not tried again with the next executable', async () => {
+  const { f, log, stato } = conListaCheNonRisponde()
+  const mem = memoriaCli()
+  stato.lenta = false
+  await leggiCliAGiri(f.dip, '/custom/orca', mem, { tutto: true })
+  stato.lenta = true
+  log.length = 0
+  await leggiCliAGiri(f.dip, '/custom/orca', mem, { tutto: true })
+  // One executable answered the deadline: the others would only wait the same time again.
+  assert.equal(new Set(log.filter((l) => l.comando === 'bot list').map((l) => l.eseguibile)).size, 1)
+  assert.equal(log.find((l) => l.comando === 'bot list')?.eseguibile, '/custom/orca')
+  // The rest of the round goes to that same executable.
+  assert.equal(log.find((l) => l.comando === 'worktree ps --limit 300')?.eseguibile, '/custom/orca')
+  // An executable that is not there (not a deadline) does let the next one try.
+  const falta = conListaCheNonRisponde({ killed: false })
+  await leggiCliAGiri(falta.f.dip, '/custom/orca', memoriaCli(), { tutto: true }).catch(() => {})
+  assert.ok(new Set(falta.log.filter((l) => l.comando === 'bot list').map((l) => l.eseguibile)).size > 1)
+})
+
+test('worker: a hung `bot list` after a full one shows the last full list and an amber notice, not the red banner or "data stalled"', async () => {
+  const { f, stato } = conListaCheNonRisponde()
+  stato.lenta = false
+  let ora = NOW - 120_000
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f)
+  assert.equal((await worker.request('regia.aggiorna')).fonti.cli.parziale, undefined)
+  // Two minutes later `bot list` hangs: the list from two minutes ago stays, marked.
+  stato.lenta = true
+  ora = NOW
+  const q = await worker.request('regia.aggiorna')
+  assert.equal(q.fonti.cli.ok, true)
+  assert.deepEqual(q.fonti.cli.parziale, { secondi: 10, da: NOW - 120_000 })
+  assert.equal(q.bot.length, 6)
+  const V = await import('../panel/viste.js')
+  const html = V.fonti(q, NOW)
+  assert.ok(html.includes('class="fonte avviso"'), html)
+  assert.ok(html.includes('the last full list, read 2 min ago'), html)
+  assert.ok(!html.includes('guasto') && !html.includes('not answering'), html)
+  assert.ok(!voceBarra(q).text.includes('stalled'))
+})
+
+test('worker: a worker that starts while `bot list` hangs has no list to keep: the red banner, until the background ask is answered', async () => {
+  const { f, stato } = conListaCheNonRisponde()
+  const { worker } = await monta(f)
+  const q = await worker.request('regia.aggiorna')
+  assert.equal(q.fonti.cli.ok, false)
+  assert.equal(q.fonti.cli.parziale, undefined)
+  const V = await import('../panel/viste.js')
+  assert.ok(V.fonti(q, NOW).includes('not answering'))
+  stato.lenta = false
+  assert.equal((await worker.request('regia.aggiorna')).fonti.cli.ok, true)
+})
+
+test('"data stalled" only when no source is alive: the plugin API alone keeps the status bar from saying it', () => {
+  const sinCli = (workspaces: any[] | null) => componi({ adesso: NOW, cli: { parte: null, quando: null, errore: 'no CLI' }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces }, botInArrivo: [], casa: HOME, opzioni: NEUTRE })
+  // Nothing alive: stalled, in red.
+  const muerto = voceBarra(sinCli(null))
+  assert.deepEqual([muerto.text, muerto.tone], [`${NOME} · data stalled`, 'danger'])
+  // The CLI is down but Orca's own window answers: a warning that says what is stale, not "stalled".
+  const vivo = voceBarra(sinCli([{ id: 'w1', path: HOME + '/code/x', displayName: 'x', status: 'working' }]))
+  assert.equal(vivo.tone, 'warning')
+  assert.ok(!vivo.text.includes('stalled'), vivo.text)
+  assert.ok(vivo.tooltip.includes('Orca window'), vivo.tooltip)
+})
+
+/**
+ * The review of the paired-server part, change by change. `muertos(quien)`: the demo CLI, except that a command for which
+ * `quien(command)` is true is killed by its deadline (what a paired server that hangs does to `bot list` and to the reads that
+ * also ask the paired servers). `quien` may read state the test flips.
+ */
+function muertos(quien: (comando: string) => boolean) {
+  const f = finte()
+  const demo = f.dip.lancia
+  const log: string[] = []
+  f.dip.lancia = async (e, a, s) => {
+    const c = a.filter((x) => x !== '--json').join(' ')
+    log.push(c)
+    if (quien(c)) throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' })
+    return demo(e, a, s)
+  }
+  return { f, log }
+}
+const cuantos = (log: string[], c: string): number => log.filter((x) => x === c).length
+const ECHO = BOTS.echo.id
+const PIXEL = BOTS.pixel.id
+
+test('change 1: with no bot homes, one failed `bot list` is retried in the background, and the same worker recovers', async () => {
+  const s = { lenta: true }
+  const { f, log } = muertos((c) => s.lenta && c === 'bot list')
+  f.dip.elenca = async () => {
+    throw new Error('ENOENT')
+  }
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  await assert.rejects(() => leggiCliAGiri(f.dip, '', mem, { tutto: true }))
+  // A minute later the list answers. The round that finds the minute gone starts the retry, whatever it does itself.
+  s.lenta = false
+  ora += RIPROVA_BOT_MS
+  await leggiCliAGiri(f.dip, '', mem, { quanti: 1 }).catch(() => {})
+  await mem.sonda
+  assert.equal(cuantos(log, 'bot list'), 2)
+  // The next round has the list, with no notice: the panel is back without a restart.
+  ora += 4000
+  const g = await leggiCliAGiri(f.dip, '', mem, { quanti: 1 })
+  assert.equal(g.bots.length, 6)
+  assert.equal(g.parziale, undefined)
+})
+
+test('change 1: the round that takes the list the background ask brought uses the executable that answered it, not the first of the list', async () => {
+  // Only `orca` on the PATH is there: the app's own path and the Windows path are not (ENOENT).
+  const s = { lenta: true }
+  const f = finte()
+  const demo = f.dip.lancia
+  const usados: string[] = []
+  f.dip.lancia = async (e, a, t) => {
+    if (e !== 'orca') throw Object.assign(new Error('spawn ' + e + ' ENOENT'), { code: 'ENOENT' })
+    usados.push(a.filter((x) => x !== '--json').join(' '))
+    if (s.lenta && a[0] === 'bot' && a[1] === 'list') throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' })
+    return demo(e, a, t)
+  }
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  await assert.rejects(() => leggiCliAGiri(f.dip, '', mem, { tutto: true }))
+  s.lenta = false
+  ora += RIPROVA_BOT_MS
+  await leggiCliAGiri(f.dip, '', mem, { quanti: 1 }).catch(() => {})
+  await mem.sonda
+  usados.length = 0
+  ora += 4000
+  const g = await leggiCliAGiri(f.dip, '', mem, { quanti: 1 })
+  assert.equal(g.parziale, undefined)
+  assert.ok(g.perBot[BOTS.atlas.id].item?.items?.length > 0, 'the round read the queue with the executable that answers')
+  assert.ok(usados.length > 3)
+})
+
+test('change 4: a refresh killed right after the background ask answered keeps the list marked, with no clean round in between', async () => {
+  const { f, log, stato } = conListaCheNonRisponde()
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  stato.lenta = false
+  await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  stato.lenta = true
+  ora += 4000
+  await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  ora += RIPROVA_BOT_MS
+  stato.lenta = false
+  await leggiCliAGiri(f.dip, '', mem, { quanti: 1 })
+  await mem.sonda
+  // The ask was answered, and the person presses Refresh while `bot list` hangs again.
+  stato.lenta = true
+  ora += 4000
+  const antes = log.filter((l) => l.comando === 'bot list').length
+  assert.ok((await leggiCliAGiri(f.dip, '', mem, { tutto: true })).parziale)
+  assert.equal(log.filter((l) => l.comando === 'bot list').length, antes + 1)
+  // The next round has the notice, and does not ask `bot list` in the foreground again.
+  ora += 4000
+  assert.ok((await leggiCliAGiri(f.dip, '', mem, { quanti: 1 })).parziale)
+  assert.equal(log.filter((l) => l.comando === 'bot list').length, antes + 1)
+})
+
+test('change 1, kept list: a `bot list` that hangs after it answered shows the last full list, marked as old, paired bots included', async () => {
+  const QUILL = 'a0000000-0000-4000-8000-000000000099'
+  const s = { lenta: false }
+  const { f } = muertos((c) => s.lenta && c === 'bot list')
+  const demo = f.dip.lancia
+  // A bot of a paired server: in `bot list`, in no home of this computer.
+  f.dip.lancia = async (e, a, t) => {
+    const r = await demo(e, a, t)
+    return a[0] === 'bot' && a[1] === 'list' ? JSON.stringify({ ok: true, result: { bots: [...JSON.parse(r).result.bots, { id: QUILL, name: 'Quill', agent: 'claude', paused: false, specialty: '' }] } }) : r
+  }
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  assert.equal((await leggiCliAGiri(f.dip, '', mem, { tutto: true })).bots.length, 7)
+  s.lenta = true
+  ora += 4000
+  const g = await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  assert.ok(g.bots.some((b: any) => b.id === QUILL), 'Quill is still in the list')
+  assert.deepEqual(g.parziale, { secondi: 10, da: NOW })
+})
+
+test('change 2: a choice sent to a paired server\'s bot is not forgotten while the list is partial, and a second click sends nothing', async () => {
+  const QUILL = 'a0000000-0000-4000-8000-000000000099'
+  const s = { lenta: false, vacia: false }
+  const { f } = muertos((c) => s.lenta && c === 'bot list')
+  const demo = f.dip.lancia
+  const sage = ((demoCli(NOW) as any)[`bot item list --bot ${BOTS.sage.id}`].items as any[])[0]
+  const suyo = { ...sage, uid: 'demo-q1', number: 61, title: 'Pick the cache size' }
+  // Quill: a bot of a paired server. Its item asks a question; `s.vacia`: the server answers an empty list for a while.
+  f.dip.lancia = async (e, a, t) => {
+    const c = a.filter((x) => x !== '--json').join(' ')
+    if (c === 'bot list') return JSON.stringify({ ok: true, result: { bots: [...JSON.parse(await demo(e, a, t)).result.bots, { id: QUILL, name: 'Quill', agent: 'claude', paused: false, specialty: '' }] } })
+    if (c === `bot item list --bot ${QUILL}`) return JSON.stringify({ ok: true, result: { counts: {}, items: s.vacia ? [] : [suyo] } })
+    if (/^bot (work list|chats) --bot a0000000-0000-4000-8000-000000000099$/.test(c)) return JSON.stringify({ ok: true, result: { items: [], workspaces: [], chats: [] } })
+    if (c === 'bot item show 61') return JSON.stringify({ ok: true, result: { item: { ...suyo, owner: { botId: QUILL, name: 'Quill' } }, events: [] } })
+    return demo(e, a, t)
+  }
+  const { host, worker } = await monta(f, {}, scelto(BOTS.atlas))
+  const clic = { item: `${QUILL}:demo-q1`, evento: 'ev-s6', q: 0, o: 1 }
+  const clave = `${QUILL}:demo-q1:ev-s6:0`
+  await worker.request('regia.aggiorna')
+  assert.equal((await worker.request('regia.scelta', clic)).stato, 'inviata')
+  assert.equal(f.invii.length, 1)
+  // The paired server hangs, and what still answers from it is an empty queue: the list is partial.
+  s.lenta = true
+  s.vacia = true
+  const parcial = await worker.request('regia.aggiorna')
+  assert.ok(parcial.fonti.cli.parziale, 'the list is partial')
+  assert.equal(parcial.fonti.cli.errore, null)
+  // The choice is still remembered, in the picture and in the plugin's storage.
+  assert.ok(clave in ((host.data().storage['scelte.inviate'] ?? {}) as object), 'the sent choice was forgotten')
+  // The server answers again, and the same question is back: a second click sends nothing more.
+  s.lenta = false
+  s.vacia = false
+  await worker.request('regia.aggiorna')
+  assert.deepEqual(await worker.request('regia.scelta', clic), { stato: 'inviata', o: 1, quando: NOW, gia: true })
+  assert.equal(f.invii.length, 1)
+})
+
+test('change 3: a slow read of one bot is skipped for that bot only: the same read of the others goes on at the next round', async () => {
+  const { f, log } = muertos((c) => c === `bot item list --bot ${ECHO}`)
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const opz = { tuttiGliItem: false, prioritario: BOTS.atlas.id }
+  await leggiCliAGiri(f.dip, '', mem, { ...opz, tutto: true })
+  const eco = cuantos(log, `bot item list --bot ${ECHO}`)
+  assert.equal(eco, 1)
+  // The next round reads every bot's items: Echo's is skipped (slow, for a minute); nobody else's is.
+  ora += 4000
+  const g = await leggiCliAGiri(f.dip, '', mem, { ...opz, quanti: 99 })
+  assert.equal(cuantos(log, `bot item list --bot ${ECHO}`), eco)
+  for (const b of [BOTS.atlas, BOTS.sage]) assert.ok(g.perBot[b.id].item?.items?.length > 0, `${b.name}'s items`)
+  // A minute after it was killed, Echo's items are asked again.
+  ora += RIPROVA_BOT_MS
+  await leggiCliAGiri(f.dip, '', mem, { ...opz, quanti: 99 })
+  assert.equal(cuantos(log, `bot item list --bot ${ECHO}`), eco + 1)
+})
+
+test('change 3: the queue\'s own reads are never skipped: a bot whose items are slow is asked again at the next round', async () => {
+  const { f, log } = muertos((c) => c === `bot item list --bot ${ECHO}`)
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  await leggiCliAGiri(f.dip, '', mem, { tutto: true, tuttiGliItem: true })
+  const antes = cuantos(log, `bot item list --bot ${ECHO}`)
+  ora += 4000
+  const g = await leggiCliAGiri(f.dip, '', mem, { quanti: 1, tuttiGliItem: true })
+  assert.equal(cuantos(log, `bot item list --bot ${ECHO}`), antes + 1)
+  // And nobody else's queue is emptied by it.
+  assert.ok(g.perBot[BOTS.sage.id].item?.items?.length > 0)
+  assert.ok(g.perBot[BOTS.atlas.id].item?.items?.length > 0)
+})
+
+test('change 3: a read that hangs for every bot costs one deadline in a round, not one per bot', async () => {
+  const { f, log } = muertos((c) => c.startsWith('bot work list --bot '))
+  const mem = memoriaCli()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const g = await leggiCliAGiri(f.dip, '', mem, { tutto: true })
+  const lavori = () => log.filter((c) => c.startsWith('bot work list --bot '))
+  assert.equal(lavori().length, 1)
+  // Everything else was read for every bot.
+  assert.equal(log.filter((c) => c.startsWith('bot chats --bot ')).length, g.bots.length)
+  // The next round: the bot that was killed is skipped for its minute, and the next one is tried: one more deadline, not more.
+  ora += 4000
+  await leggiCliAGiri(f.dip, '', mem, { quanti: 99 })
+  assert.equal(lavori().length, 2)
+  assert.notEqual(lavori()[0], lavori()[1])
+})
+
+test('change 4: refresh asks `bot list` again every time, however recently it was killed, and the slow per-bot reads with it', async () => {
+  const s = { lenta: false }
+  const { f, log } = muertos((c) => (s.lenta && c === 'bot list') || c === `bot work list --bot ${PIXEL}`)
+  const { worker } = await monta(f)
+  const uno = await worker.request('regia.aggiorna')
+  assert.equal(uno.fonti.cli.parziale, undefined)
+  assert.equal(cuantos(log, `bot work list --bot ${PIXEL}`), 1)
+  // The paired server hangs. Refresh, and refresh again at once: `bot list` and Pixel's slow read are asked each time.
+  s.lenta = true
+  await worker.request('regia.aggiorna')
+  await worker.request('regia.aggiorna')
+  assert.equal(cuantos(log, 'bot list'), 3)
+  assert.equal(cuantos(log, `bot work list --bot ${PIXEL}`), 3)
+  // The server is back: the very next refresh shows the full list and no notice.
+  s.lenta = false
+  const cuatro = await worker.request('regia.aggiorna')
+  assert.equal(cuantos(log, 'bot list'), 4)
+  assert.equal(cuatro.fonti.cli.ok, true)
+  assert.equal(cuatro.fonti.cli.parziale, undefined)
+  assert.equal(cuatro.bot.length, 6)
 })
 
 test('worker, nothing configured: a full picture, no state file looked for, read-only commands only', async () => {

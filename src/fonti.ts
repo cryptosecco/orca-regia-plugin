@@ -78,13 +78,18 @@ const MASSIMO_PROVE = 40
 const NOME_STATO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,159}\.json$/
 const NOME_REGISTRO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.log$/
 
+/** Quanto aspetta la CLI, di norma: `bot list` ha la sua scadenza nelle impostazioni. */
+export const SCADENZA_PREDEFINITA_MS = 10_000
+/** Dopo che `bot list` o la lettura di un bot non hanno risposto, per quanto non li si richiede: ogni giro costerebbe la scadenza intera. */
+export const RIPROVA_BOT_MS = 60_000
+
 export type Dipendenze = {
   casa: string
   /** Quel processo c'è ancora? Serve a scartare il file di stato rimasto dopo un `kill -9`. Non manda segnali. */
   vivo: (pid: number) => boolean
   adesso: () => number
   /** Lancia `orca <argomenti> --json` e restituisce il testo stampato. */
-  lancia: (eseguibile: string, argomenti: string[]) => Promise<string>
+  lancia: (eseguibile: string, argomenti: string[], scadenzaMs?: number) => Promise<string>
   /** Come `lancia`, ma scrive `ingresso` sullo standard input del comando. Solo per `scelta` e `sceltaChat`. */
   lanciaCon: (eseguibile: string, argomenti: string[], ingresso: string) => Promise<string>
   leggiFile: (percorso: string) => Promise<string>
@@ -156,9 +161,9 @@ export function dipendenzeVere(): Dipendenze {
       }
     },
     adesso: () => Date.now(),
-    lancia: (eseguibile, argomenti) =>
+    lancia: (eseguibile, argomenti, scadenzaMs = SCADENZA_PREDEFINITA_MS) =>
       new Promise((ok, no) => {
-        execFile(eseguibile, argomenti, { env: envPerLaCli(), timeout: 10_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (errore, stdout) =>
+        execFile(eseguibile, argomenti, { env: envPerLaCli(), timeout: scadenzaMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (errore, stdout) =>
           errore ? no(errore) : ok(String(stdout))
         )
       }),
@@ -286,12 +291,12 @@ export const espandi = (percorso: string, casa: string): string =>
   percorso === '~' ? casa : percorso.startsWith('~/') ? casa + percorso.slice(1) : percorso
 
 /** Un comando, con il primo eseguibile che risponde. Restituisce `result`. */
-async function comando(dip: Dipendenze, eseguibili: string[], nome: NomeComando, bot?: string): Promise<any> {
+async function comando(dip: Dipendenze, eseguibili: string[], nome: NomeComando, bot?: string, scadenzaMs?: number): Promise<any> {
   const argomenti = argomentiDi(nome, bot)
   let ultimo: unknown = new Error('no orca executable found')
   for (const eseguibile of eseguibili) {
     try {
-      const dati = JSON.parse(await dip.lancia(eseguibile, argomenti))
+      const dati = JSON.parse(await dip.lancia(eseguibile, argomenti, scadenzaMs))
       if (!dati?.ok) throw new Error(String(dati?.error?.message ?? dati?.error?.code ?? 'response not ok'))
       return dati.result
     } catch (errore) {
@@ -302,8 +307,20 @@ async function comando(dip: Dipendenze, eseguibili: string[], nome: NomeComando,
 }
 
 /** Quello che si ricorda della CLI tra un giro e l'altro: l'eseguibile buono, gli ultimi dati, a che punto è la rotazione. */
-export type MemoriaCli = { buono: string | null; grezza: CliGrezza | null; turno: number }
-export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0 })
+export type MemoriaCli = {
+  buono: string | null
+  grezza: CliGrezza | null
+  turno: number
+  /** L'ultima lista intera di `bot list`, e quando è arrivata. `nuova`: è arrivata in sottofondo e il giro dopo la usa senza chiedere. */
+  ultima: { bots: any[]; quando: number; nuova: boolean } | null
+  /** `bot list` è stato fermato dalla scadenza: quando lo si è chiesto l'ultima volta (da lì si conta il minuto), con quale eseguibile, e l'errore. */
+  lista: { quando: number; secondi: number; eseguibile: string; errore: unknown } | null
+  /** La richiesta di `bot list` in sottofondo. */
+  sonda: Promise<void> | null
+  /** Letture di un bot fermate dalla scadenza (`bot work list` chiede anche ai server collegati): quando, per comando e bot. Per un minuto non si richiedono. */
+  lenti: Record<string, number>
+}
+export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0, ultima: null, lista: null, sonda: null, lenti: {} })
 
 /**
  * Un giro sulla CLI, un comando dopo l'altro (mai in parallelo), a priorità:
@@ -311,26 +328,83 @@ export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno:
  *    stati degli agenti, la posta (i flussi) e i worker di orchestrazione (gli agenti avviati dai bot);
  *  - a rotazione, `quanti` per giro: item, lavori e chat degli altri bot e le automazioni;
  *  - tutto insieme al primo giro, con `tutto`, e per un bot appena comparso (così arriva già intero).
- * Se `bot list` non risponde il giro fallisce e la memoria resta com'era; un altro comando che manca
- * lascia il dato di prima.
+ * Se `bot list` è fermato dalla scadenza il giro va avanti con l'ultima lista intera, segnata come vecchia (`parziale`); senza
+ * una lista vecchia il giro fallisce, e in sottofondo `bot list` si richiede ogni minuto. Con `tutto` («refresh») si richiede sempre.
+ * Un altro comando che manca lascia il dato di prima.
  */
-export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, opzioni: { tutto?: boolean; prioritario?: string; tuttiGliItem?: boolean; quanti?: number } = {}): Promise<CliGrezza> {
+export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, opzioni: { tutto?: boolean; prioritario?: string; tuttiGliItem?: boolean; quanti?: number; scadenzaBotMs?: number } = {}): Promise<CliGrezza> {
   const tutti = eseguibiliDa(dip, percorsoOrca)
   // Il primo comando sceglie l'eseguibile buono: gli altri non riprovano quelli che mancano.
   const eseguibili = mem.buono && tutti.includes(mem.buono) ? [mem.buono, ...tutti.filter((e) => e !== mem.buono)] : tutti
   let bots: any[] = []
   let errore: unknown = new Error('no orca executable found')
   let buono = ''
-  for (const e of eseguibili) {
-    try {
-      // Un bot una volta sola, per id: un server collegato che è lo stesso Orca ridà gli stessi bot.
-      bots = botUnici((await comando(dip, [e], 'bot'))?.bots ?? [])
-      buono = e
+  const scadenza = opzioni.scadenzaBotMs ?? SCADENZA_PREDEFINITA_MS
+  const adesso = dip.adesso()
+  let parziale: CliGrezza['parziale'] | undefined
+  if (mem.ultima?.nuova && !opzioni.tutto) {
+    // La richiesta in sottofondo ha avuto risposta: la lista intera, senza avviso e senza chiedere un'altra volta.
+    bots = mem.ultima.bots
+    mem.ultima.nuova = false
+    mem.lista = null
+    buono = mem.buono && eseguibili.includes(mem.buono) ? mem.buono : eseguibili[0]
+    errore = null
+  } else if (mem.lista && !opzioni.tutto) {
+    // `bot list` non ha risposto da poco: non si aspetta un'altra scadenza a ogni giro. Resta l'ultima lista intera, segnata come vecchia.
+    if (mem.ultima) {
+      bots = mem.ultima.bots
+      buono = mem.lista.eseguibile
       errore = null
-      break
-    } catch (x) {
-      errore = x
+      parziale = { secondi: mem.lista.secondi, da: mem.ultima.quando }
+    } else errore = mem.lista.errore
+  } else {
+    // Il primo giro e «refresh» (`tutto`) chiedono sempre `bot list`, anche se è appena stato fermato.
+    if (mem.ultima) mem.ultima.nuova = false
+    let fermato = ''
+    for (const e of eseguibili) {
+      try {
+        // Un bot una volta sola, per id: un server collegato che è lo stesso Orca ridà gli stessi bot.
+        bots = botUnici((await comando(dip, [e], 'bot', undefined, scadenza))?.bots ?? [])
+        buono = e
+        errore = null
+        break
+      } catch (x) {
+        errore = x
+        // Fermato dalla scadenza: l'eseguibile c'è e non risponde, un altro non risponderebbe meglio.
+        if ((x as { killed?: boolean; signal?: string | null })?.killed || (x as { signal?: string | null })?.signal) {
+          fermato = e
+          break
+        }
+      }
     }
+    if (!errore) {
+      mem.ultima = { bots, quando: adesso, nuova: false }
+      mem.lista = null
+    } else if (fermato) {
+      mem.lista = { quando: adesso, secondi: Math.round(scadenza / 1000), eseguibile: fermato, errore }
+      if (mem.ultima) {
+        bots = mem.ultima.bots
+        buono = fermato
+        errore = null
+        parziale = { secondi: mem.lista.secondi, da: mem.ultima.quando }
+      }
+    }
+  }
+  // Passato un minuto si riprova `bot list` senza aspettarlo: il giro non si ferma, e se risponde lo si usa dal giro dopo.
+  // Prima del `throw` di sotto: senza una lista vecchia il giro fallisce, e il pannello deve tornare da solo.
+  if (mem.lista && !mem.sonda && adesso - mem.lista.quando >= RIPROVA_BOT_MS) {
+    mem.lista.quando = adesso
+    const eseguibile = mem.lista.eseguibile
+    mem.sonda = comando(dip, [eseguibile], 'bot', undefined, scadenza)
+      .then((r) => {
+        mem.ultima = { bots: botUnici(r?.bots ?? []), quando: dip.adesso(), nuova: true }
+        // Quello che ha risposto è l'eseguibile buono: dopo un avvio senza lista non ce n'era uno, e il primo dell'elenco può non esserci.
+        mem.buono = eseguibile
+      })
+      .catch(() => {})
+      .finally(() => {
+        mem.sonda = null
+      })
   }
   if (errore) {
     mem.buono = null
@@ -338,10 +412,25 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   }
   mem.buono = buono
 
-  const prova = async (nome: NomeComando, bot?: string) => {
+  // Una lettura fermata dalla scadenza si salta un minuto, per quel bot e quel comando: un bot lento non svuota gli altri.
+  // Quelle della coda non si saltano mai. Dopo una lettura fermata, quel comando non si prova per gli altri bot in questo giro:
+  // se chiede a un server che non risponde, ogni bot pagherebbe la scadenza intera. «refresh» (`tutto`) le richiede comunque.
+  const fermati = new Set<NomeComando>()
+  const prova = async (nome: NomeComando, bot?: string, dellaCoda = false) => {
+    const chiave = `${nome}:${bot ?? ''}`
+    if (!dellaCoda) {
+      const lento = mem.lenti[chiave]
+      if (fermati.has(nome) || (!opzioni.tutto && lento !== undefined && dip.adesso() - lento < RIPROVA_BOT_MS)) return null
+    }
     try {
-      return await comando(dip, [buono], nome, bot)
-    } catch {
+      const r = await comando(dip, [buono], nome, bot)
+      delete mem.lenti[chiave]
+      return r
+    } catch (x) {
+      if (!dellaCoda && ((x as { killed?: boolean })?.killed || (x as { signal?: string | null })?.signal)) {
+        mem.lenti[chiave] = dip.adesso()
+        fermati.add(nome)
+      }
       return null
     }
   }
@@ -351,10 +440,13 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const ids = bots.map((b) => String(b?.id ?? '')).filter((id) => ID_BOT.test(id))
   const perBot: CliGrezza['perBot'] = {}
   for (const id of ids) if (prima?.perBot[id]) perBot[id] = { ...prima.perBot[id] }
-  const grezza: CliGrezza = { bots, perBot, schede: prima?.schede ?? [], automazioni: prima?.automazioni ?? [], posta: prima?.posta ?? [], operai: prima?.operai ?? [] }
+  const grezza: CliGrezza = { bots, perBot, schede: prima?.schede ?? [], automazioni: prima?.automazioni ?? [], posta: prima?.posta ?? [], operai: prima?.operai ?? [], ...(parziale ? { parziale } : {}) }
+  const prioritario = opzioni.prioritario && ids.includes(opzioni.prioritario) ? opzioni.prioritario : ''
+  // Quando la coda è di tutti i bot (`tuttiGliItem`), gli item di ognuno sono la coda: si leggono a ogni giro.
+  const inCoda = (id: string): boolean => (opzioni.tuttiGliItem ? true : id === prioritario)
   type Passo = () => Promise<void>
   const diBot = (id: string, cosa: 'item' | 'lavori' | 'chat'): Passo => async () => {
-    const r = await prova(cosa, id)
+    const r = await prova(cosa, id, cosa === 'item' && inCoda(id))
     perBot[id] = { ...perBot[id], ...(r === null && perBot[id]?.[cosa] !== undefined ? {} : { [cosa]: r }) }
   }
   const schede: Passo = async () => {
@@ -373,11 +465,8 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
     const r = await prova('automazioni')
     if (r || !prima) grezza.automazioni = r?.automations ?? []
   }
-  const prioritario = opzioni.prioritario && ids.includes(opzioni.prioritario) ? opzioni.prioritario : ''
   const nuovi = ids.filter((id) => !perBot[id])
   // Sempre: la coda, gli stati, i flussi. Un bot nuovo si legge subito tutto.
-  // Quando la coda è di tutti i bot (`tuttiGliItem`), gli item di ognuno sono la coda: si leggono a ogni giro.
-  const inCoda = (id: string): boolean => (opzioni.tuttiGliItem ? true : id === prioritario)
   const subito: Passo[] = [...ids.filter((id) => inCoda(id) && !nuovi.includes(id)).map((id) => diBot(id, 'item')), ...nuovi.flatMap((id) => [diBot(id, 'item'), diBot(id, 'lavori'), diBot(id, 'chat')])]
   const resto: Passo[] = [...ids.filter((id) => !nuovi.includes(id)).flatMap((id) => [...(inCoda(id) ? [] : [diBot(id, 'item')]), diBot(id, 'lavori'), diBot(id, 'chat')]), automazioni]
   for (const passo of subito) await passo()
