@@ -1,0 +1,324 @@
+/* Regia · Orca visual style preview (MO-19).
+   This file is loaded after regia.css and changes only what the panel looks like: type, spacing,
+   neutral surfaces, radii, borders, status colours. No markup, view, click, setting, permission or
+   data source changes. Keeping it separate makes the preview easy to review and easy to drop.
+
+   The values are Orca's own neutral scale (Geist/system sans, #0a0a0a–#171717–#262626 dark,
+   #ffffff–#f5f5f5–#e5e5e5 light) and its status colours (success, warning, destructive, info),
+   read from Orca 1.4.281. The panel frame receives `light` or `dark` on <html>, as before. */
+
+:root {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --pan: #171717;
+  --pan2: #262626;
+  --riga: #ffffff14;
+  --riga2: #ffffff0a;
+  --menta: #f0f0f0;
+  --menta2: #a1a1a1;
+  --tenue: #acacac;
+  --spento: #737373;
+  --testo: #f0f0f0;
+  --testo2: #d4d4d4;
+  --ambra: #eab308;
+  --blu: #60a5fa;
+  --rosso: #ff6568;
+  --verde: #86efac;
+  --fondo: #0a0a0a;
+  --carta: #171717;
+  --inchiostro: #0a0a0a;
+  --p0: #ff6568;
+  --p1: #fb923c;
+  --p2: #eab308;
+  --sup: #171717;
+  --velo: #0a0a0a;
+  --fumetto: #171717;
+  --testata: #171717;
+  --sopra: #262626;
+  --riga-piede: #171717;
+  --trama: #ffffff12;
+  --guasto-f: #ff656814;
+  --avviso-f: #eab30814;
+  --lume: #ffffff;
+  --alone1: transparent;
+  --alone2: transparent;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Geist", sans-serif;
+  --mono: "SF Mono", SFMono-Regular, ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  --raggio: 10px;
+  --raggio-p: 6px;
+}
+
+html.light {
+  color-scheme: light;
+  --bg: #ffffff;
+  --pan: #ffffff;
+  --pan2: #f5f5f5;
+  --riga: #e5e5e5;
+  --riga2: #ededed;
+  --menta: #0a0a0a;
+  --menta2: #525252;
+  --tenue: #696969;
+  --spento: #8f8f8f;
+  --testo: #0a0a0a;
+  --testo2: #404040;
+  --ambra: #ca8a04;
+  --blu: #2563eb;
+  --rosso: #e40014;
+  --verde: #147638;
+  --fondo: #ffffff;
+  --carta: #ffffff;
+  --inchiostro: #ffffff;
+  --p0: #e40014;
+  --p1: #ea580c;
+  --p2: #a16207;
+  --sup: #ffffff;
+  --velo: #ffffff;
+  --fumetto: #ffffff;
+  --testata: #fafafa;
+  --sopra: #f5f5f5;
+  --riga-piede: #f5f5f5;
+  --trama: #ededed;
+  --guasto-f: #fef2f2;
+  --avviso-f: #fefce8;
+  --lume: #000000;
+  --alone1: transparent;
+  --alone2: transparent;
+}
+
+html, body { background: var(--bg); }
+body { font: 13px/1.5 var(--sans); letter-spacing: 0; }
+.app { background: var(--fondo); }
+:focus-visible { outline: 2px solid var(--menta2); outline-offset: 2px; }
+
+/* ---------- testata e schede: una toolbar neutra, non una finestra di terminale ---------- */
+.testa { background: var(--bg); border-bottom: 1px solid var(--riga2); }
+.barra { background: transparent; color: var(--tenue); padding: 10px 16px 8px; gap: 8px; font-size: 12px; }
+.barra i { display: none; }
+.barra h1 { text-align: left; font-size: 12.5px; font-weight: 600; color: var(--testo); letter-spacing: 0; }
+.barra h1::first-letter { text-transform: uppercase; }
+.aggiorna { color: var(--tenue); padding: 2px 8px; border: 1px solid transparent; border-radius: var(--raggio-p); font-size: 11.5px; }
+.aggiorna:hover { color: var(--testo); background: var(--pan2); }
+
+.viste { justify-content: flex-start; gap: 2px; padding: 0 16px; margin: 0; border-bottom: 1px solid var(--riga2); font-size: 12.5px; font-weight: 500; letter-spacing: 0; }
+.viste button { color: var(--tenue); text-transform: none; padding: 9px 10px; border-bottom: 2px solid transparent; border-radius: var(--raggio-p) var(--raggio-p) 0 0; }
+.viste button:hover { color: var(--testo); background: var(--pan2); }
+.viste button.amb { color: var(--ambra); }
+.viste button[aria-selected="true"] { color: var(--testo); border-color: var(--testo); }
+.viste button.amb[aria-selected="true"] { color: var(--ambra); border-color: var(--ambra); }
+.viste .conta { color: var(--tenue); font-weight: 500; }
+.viste button[aria-selected="true"] .conta { color: var(--testo); }
+.viste .p { color: var(--spento); }
+
+/* ---------- tabellone ---------- */
+.tabellone { margin: 0 16px; padding: 8px 0; border-bottom: 1px solid var(--riga2); font-size: 11.5px; }
+.tab-n { border-radius: var(--raggio-p); padding: 3px 8px; color: var(--tenue); }
+.tab-n b { font-size: 12px; font-weight: 600; }
+.tab-n.primo b { font-size: 17px; }
+.tab-n.primo span { color: var(--testo); text-transform: none; letter-spacing: 0; font-weight: 500; }
+.tab-n:not(.zero):hover, .tab-n[aria-expanded="true"] { color: var(--testo); border-color: var(--riga); background: var(--pan2); }
+.tab-n[aria-expanded="true"] { border-color: var(--c); }
+.tab-n.filtra { background: color-mix(in srgb, var(--c) 10%, transparent); }
+.tab-chi { background: var(--fumetto); border: 1px solid var(--riga); border-radius: 0 0 var(--raggio) var(--raggio); box-shadow: 0 8px 24px #00000033; }
+html.light .tab-chi { box-shadow: 0 8px 24px #00000014; }
+.chi-r { border-radius: var(--raggio-p); }
+.chi-r:hover { background: var(--pan2); }
+
+/* ---------- fonti, avvisi, stato fermo ---------- */
+.fonti { padding: 10px 16px 0; font-size: 11.5px; }
+.testa .fonti { padding: 8px 16px; }
+.fonte.guasto, .motore-fermo, .avviso { border-radius: var(--raggio-p); }
+.motore-fermo { border-left-width: 3px; }
+.avviso { margin: 8px 16px 0; }
+
+/* ---------- struttura e tipografia ---------- */
+main { padding: 20px 16px 24px; }
+h2 { color: var(--testo); font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; margin: 28px 0 12px; }
+h2 small { color: var(--tenue); font-size: 11.5px; }
+h2 small.num { color: var(--tenue); font-weight: 400; font-size: 11.5px; }
+.t { color: var(--testo); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.dx { font-weight: 500; }
+.mono, .num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+.nota { font-size: 11.5px; }
+details.nota summary::before { color: var(--menta2); }
+details.nota summary:hover, details.nota[open] summary { color: var(--testo); }
+
+/* ---------- riquadri, cartellini, tasti ---------- */
+.box { border-width: 1px; border-radius: var(--raggio); background: var(--carta); padding: 12px 14px; }
+.box.acceso { box-shadow: none; background: var(--pan2); }
+.tag { top: -8px; border-width: 1px; border-radius: 4px; font-size: 10px; font-weight: 500; letter-spacing: 0.03em; text-transform: uppercase; }
+.acceso > .tag, .viva > .tag { font-weight: 600; }
+.tasto { border-radius: var(--raggio-p); color: var(--testo); border-color: var(--riga); padding: 3px 8px; }
+.tasto:hover { background: var(--pan2); color: var(--testo); }
+.collega { color: var(--testo); }
+.collega:hover { color: var(--testo); text-decoration: underline; }
+.etichetta, .gettone, .scad, .scelta, .filtri-coda button, .scegli select, .modo-ufficio button, .consigliata { border-radius: var(--raggio-p); }
+.niente, .scheletro, .quieto { border-radius: var(--raggio); }
+.legenda button, .legenda > span { border-radius: var(--raggio-p); }
+.legenda button[aria-pressed="true"] { background: var(--pan2); }
+.filo { border-top-width: 1px; }
+.filo.medio { border-top-width: 1px; filter: none; }
+.filo.spesso { border-top-width: 2px; filter: none; }
+
+/* ---------- stato: gli stessi quattro significati, nei colori di stato di Orca ---------- */
+.stato.lavoro { --c: var(--blu); }
+.stato.aspetta { --c: var(--ambra); }
+.stato.finito { --c: var(--verde); }
+.stato.errore { --c: var(--rosso); }
+.stato.fermo, .stato.previsto { --c: var(--tenue); }
+.segno, .pal, .pallino, .pip-l { flex: none; }
+
+/* ---------- barre e legenda ---------- */
+.barra-v { height: 6px; border-radius: 999px; }
+.pips i, .pallino, .legenda button i, .pip-l { border-radius: 2px; }
+.legenda { gap: 4px 16px; }
+
+/* ---------- foto profilo: neutra, senza bicromia né scansione ---------- */
+.pfp { border-width: 1px; border-radius: 8px; }
+.pfp .vetro { border-radius: 7px; }
+.pfp.foto .vetro::after, .pfp.foto::after { display: none; }
+.pfp img { filter: none; }
+.pfp .cart { border-radius: 4px; font-size: 9px; }
+.acceso .pfp, .viva .pfp { box-shadow: none; }
+.acceso .pfp .cart, .viva .pfp .cart { font-weight: 600; }
+
+/* ---------- statistiche ---------- */
+.stat .k::after { border-bottom-color: var(--riga); }
+.stat .v { font-weight: 400; }
+.stat .v b { font-weight: 600; }
+.conto { color: var(--testo); }
+
+/* ---------- Panoramica ---------- */
+.diagramma { border: 1px solid var(--riga); border-radius: var(--raggio); background: var(--pan); padding: 12px; }
+.nodo rect { fill: var(--pan); stroke-width: 1; }
+.nodo.acceso rect { stroke-width: 1.5; filter: none; }
+.nodo.tu { --c: var(--testo); }
+.nodo.tu rect { fill: var(--testo); stroke: var(--testo); }
+.nodo.tu .nome, .nodo.tu .ruolo { fill: var(--inchiostro); }
+.nodo.previsto rect { stroke: var(--riga); }
+.nodo .nome { font: 600 12px var(--sans); }
+.nodo .ruolo { font: 400 10px var(--sans); }
+.nodo .bollino rect { fill: var(--pan); stroke: var(--riga); }
+.nodo .bollino.vivo rect { fill: var(--blu); stroke: var(--blu); }
+.nodo rect.cornice { stroke-width: 1px; }
+.figlio.c-aspetta .pip { filter: none; }
+.mosso, .mosso .arco { filter: none; }
+.arco-testo { font: 600 10px var(--sans); stroke-width: 3px; }
+.ritratto .ico { color: var(--tenue); }
+
+.bots { gap: 24px 14px; }
+.bot { padding: 16px 14px 12px; }
+.bot-nome { font-size: 14px; font-weight: 600; }
+.bot-cosa { color: var(--tenue); font-size: 11.5px; }
+.bot .stat { font-size: 11px; }
+.tab th { color: var(--tenue); font-size: 10.5px; font-weight: 500; letter-spacing: 0.03em; }
+.tab td { font-size: 12px; }
+.blocco-titolo { color: var(--tenue); font-size: 10.5px; font-weight: 500; letter-spacing: 0.03em; text-transform: uppercase; }
+.coda-testa .t { color: var(--testo); }
+
+/* ---------- Coda ---------- */
+.decidi { border: 0; background: none; }
+.dec { border: 1px solid var(--riga); border-radius: var(--raggio); background: var(--pan); }
+.dec.p0 { border-left-width: 3px; }
+.dec.p1 { border-left-width: 3px; }
+.dec-cosa { font-size: 14px; font-weight: 600; }
+.dec-tasto:hover { background: var(--pan2); }
+.dec-tasto:active { background: var(--sopra); }
+.scelta { background: var(--pan); border-color: var(--riga); }
+.scelta:hover { border-color: var(--menta2); background: var(--pan2); }
+.scelta:active { background: var(--sopra); }
+.scelta.si { border-color: var(--ambra); background: color-mix(in srgb, var(--ambra) 7%, transparent); }
+.scelta.si .lettera { color: var(--ambra); }
+.consigliata { color: var(--ambra); background: color-mix(in srgb, var(--ambra) 12%, transparent); border: 1px solid var(--ambra); font-weight: 600; }
+.conto-coda { border: 1px solid var(--riga); border-radius: var(--raggio); background: var(--pan); padding: 12px 12px 10px; }
+.conto-coda b { font-size: 28px; font-weight: 600; }
+.conto-coda span { font-size: 11px; font-weight: 500; letter-spacing: 0.02em; text-transform: none; }
+.conto-coda:hover { border-color: var(--menta2); }
+.filtri-coda button, .scegli select { background: var(--pan); border-color: var(--riga); }
+.filtri-coda button:hover, .scegli select:hover { border-color: var(--menta2); background: var(--pan2); }
+.filtri-coda button[aria-pressed="true"], .scegli select.scelto { border-color: var(--testo); color: var(--testo); background: var(--pan2); }
+.corsia { border-top-color: var(--riga2); }
+.corsia-testa .nome { color: var(--testo); font-size: 13px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.corsia-testa:hover .nome { color: var(--testo); }
+.voce-testa:hover, .voce.aperta { background: var(--pan2); }
+.voce-testa:active { background: var(--sopra); }
+.voce .st.c-aspetta { color: var(--ambra); }
+.legenda-p span { color: var(--tenue); }
+.quieto::before { color: var(--verde); }
+
+/* ---------- Flussi ---------- */
+.posta { border: 1px solid var(--riga); border-radius: var(--raggio); background: var(--pan); padding: 4px 12px; }
+.posta .chi { font-weight: 600; }
+.posta .ora { font-size: 11px; }
+
+/* ---------- Office ---------- */
+.modo-ufficio { gap: 4px; margin-top: -2px; }
+.modo-ufficio button { border: 1px solid var(--riga); background: var(--pan); padding: 3px 10px; }
+.modo-ufficio button + button { border-left: 1px solid var(--riga); }
+.modo-ufficio button[aria-pressed="true"] { border-color: var(--testo); color: var(--testo); background: var(--pan2); box-shadow: none; }
+.mappa { border: 1px solid var(--riga); border-radius: var(--raggio); background: var(--pan); }
+.stanza { border: 1px solid var(--riga); border-radius: var(--raggio); padding: 16px 12px 12px; background: var(--pan); }
+.stanza-m .muro { fill: var(--pan); stroke: var(--riga); stroke-width: 1; }
+.stanza-m.viva .muro { stroke: var(--menta2); }
+.nome-stanza { font: 600 10px var(--sans); letter-spacing: 0.03em; }
+.conta-stanza { font: 600 10px var(--sans); }
+.carta { border-width: 1px; border-radius: 8px; background: var(--pan); }
+.carta:hover { transform: none; background: var(--pan2); }
+.carta.viva { box-shadow: none; border-color: var(--c); }
+.carta .nome, .scheda-agente .nome { font-size: 14px; font-weight: 600; }
+.carta .meta, .scheda-agente .meta { color: var(--tenue); }
+.avatar .anello { stroke-width: 1px; }
+.avatar.viva .anello { stroke-width: 1.5; filter: none; }
+.avatar .tavolo { fill: var(--pan2); stroke: var(--riga); }
+.avatar.c-lavoro .schermo { filter: none; }
+.avatar .chi { font: 400 8.5px var(--sans); }
+.scheda-agente { background: var(--fumetto); border: 1px solid var(--riga); border-radius: var(--raggio); box-shadow: 0 10px 30px #00000033; }
+html.light .scheda-agente { box-shadow: 0 10px 30px #00000014; }
+.pillola:hover rect { filter: none; }
+.impulso .luce-m { filter: none; }
+
+/* ---------- Incroci ---------- */
+.esito h3 { font-size: 14px; font-weight: 600; }
+.zona.box { border-width: 1px; }
+
+/* ---------- Sandbox ---------- */
+.scheda-prova { border-radius: var(--raggio); box-shadow: 0 -10px 26px #00000033; }
+html.light .scheda-prova { box-shadow: 0 -10px 26px #00000014; }
+.scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta2) inset, 0 -10px 26px #00000033; }
+html.light .scheda-prova.acceso { box-shadow: 0 0 0 1px var(--menta2) inset, 0 -10px 26px #00000014; }
+.stanza.recinto { border-radius: var(--raggio); }
+.reg { border-radius: var(--raggio-p); font: 11px/1.5 var(--mono); }
+
+/* ---------- piede: una status bar sobria ---------- */
+.piede { background: var(--bg); border-top: 1px solid var(--riga2); padding: 6px 16px; color: var(--tenue); font-size: 11.5px; }
+.piede .scr { background: transparent; padding: 0; color: var(--tenue); font-family: var(--sans); gap: 0; }
+.piede .scr b, .piede .scr i { display: none; }
+
+/* ---------- adattamenti per il pannello stretto e largo ---------- */
+@container app (min-width: 620px) {
+  .viste { gap: 4px 14px; font-size: 12.5px; letter-spacing: 0; }
+  .arco-testo { font-size: 10.5px; }
+  .nodo .ruolo, .pillola text { font-size: 10px; }
+}
+
+@container app (max-width: 460px) {
+  .viste { padding: 0 12px; }
+  .tabellone { margin: 0 12px; }
+  main { padding-left: 12px; padding-right: 12px; }
+}
+
+@container app (max-width: 400px) {
+  .tab-n { padding: 1px 5px; }
+  .conto-coda { padding: 8px; }
+  .conto-coda b { font-size: 22px; }
+}
+
+@container app (max-width: 360px) {
+  .viste { gap: 2px; font-size: 11.5px; }
+  .viste button { padding: 8px 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carta:hover { transform: none; }
+}
+html.fermo .carta:hover { transform: none; }

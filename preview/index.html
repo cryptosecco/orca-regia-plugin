@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Regia · Orca style preview</title>
+    <link rel="stylesheet" href="../panel/regia.css" />
+    <link rel="stylesheet" href="../panel/regia.orca.css" />
+    <style>
+      /* Preview-only chrome. It lives outside .app, so the panel itself is what Orca would draw. */
+      #preview-bar { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px; background: #111; color: #d4d4d4; border-bottom: 1px solid #2a2a2a; font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      #preview-bar strong { font-weight: 600; color: #fff; margin-right: 4px; }
+      #preview-bar button { padding: 3px 8px; border: 1px solid #333; border-radius: 6px; background: #1a1a1a; color: #d4d4d4; cursor: pointer; font: inherit; }
+      #preview-bar button[aria-pressed="true"] { border-color: #888; background: #2a2a2a; color: #fff; }
+      #preview-bar button:hover { border-color: #666; }
+      #preview-bar .spacer { flex: 1; }
+      #preview-bar .hint { color: #9a9a9a; }
+      body.preview-clean #preview-bar { display: none; }
+      html.light #preview-bar { background: #fafafa; color: #404040; border-bottom-color: #e5e5e5; }
+      html.light #preview-bar strong { color: #0a0a0a; }
+      html.light #preview-bar button { background: #fff; border-color: #e5e5e5; color: #404040; }
+      html.light #preview-bar button[aria-pressed="true"] { border-color: #737373; background: #f5f5f5; color: #0a0a0a; }
+    </style>
+  </head>
+  <body>
+    <div id="preview-bar">
+      <strong>Regia · Orca style preview</strong>
+      <button type="button" data-preview-view="panoramica">Overview</button>
+      <button type="button" data-preview-view="coda">Queue</button>
+      <button type="button" data-preview-view="flussi">Flows</button>
+      <button type="button" data-preview-view="ufficio">Office</button>
+      <button type="button" data-preview-view="incroci">Overlaps</button>
+      <span class="spacer"></span>
+      <button type="button" data-preview-theme="dark">Dark</button>
+      <button type="button" data-preview-theme="light">Light</button>
+      <span class="hint">preview only · no plugin installed or changed</span>
+    </div>
+    <div class="app">
+      <header class="testa">
+        <div class="barra">
+          <i></i><i></i><i></i>
+          <h1>regia — your bots, live</h1>
+          <button class="aggiorna" id="aggiorna" type="button" title="Re-read every source now">[ refresh ]</button>
+        </div>
+        <nav class="viste" role="tablist" aria-label="Views" id="schede"></nav>
+        <div class="tabellone" id="tabellone" role="group" aria-label="Agents at a glance"></div>
+        <div class="fonti" id="fonti" aria-live="polite"></div>
+      </header>
+      <div class="avviso" id="avviso" role="status" hidden></div>
+      <main id="vista"><p class="scheletro">reading the data…</p></main>
+      <div class="prova" id="prova"></div>
+      <footer class="piede"><div class="scr"><b>#</b><span id="scr">loading</span><i></i></div><span class="orol" id="orol"></span></footer>
+    </div>
+    <script src="./data.js"></script>
+    <script>
+      // A stand-in Orca host: only what panel/regia.js asks for, answered from the generated demo picture.
+      const quadro = window.__REGIA_PREVIEW__
+      const listeners = new Map()
+      globalThis.orca = {
+        plugin: {
+          request: async (name) => {
+            if (name === 'regia.quadro') {
+              // The generated snapshot is fixed; make it look freshly read whenever the preview is opened.
+              const fresh = structuredClone(quadro)
+              fresh.quando = Date.now()
+              if (fresh.fonti?.motore) fresh.fonti.motore.aggiornato = Date.now() - 2_000
+              return fresh
+            }
+            if (name === 'regia.foto') throw new Error('preview has no bot picture')
+            if (name === 'regia.registro') return { stato: 'vuoto' }
+            if (name === 'regia.apri') return { aperto: false, motivo: 'Preview: Orca is not opened from here.' }
+            if (name === 'regia.scelta') return { stato: 'aperta' }
+            if (name === 'regia.botScelte') return { bot: [] }
+            throw new Error('preview has no answer for ' + name)
+          },
+          on: (event, fn) => listeners.set(event, fn)
+        },
+        storage: { get: async () => null, set: async () => {} }
+      }
+    </script>
+    <script type="module" src="../panel/regia.js"></script>
+    <script type="module" src="./preview.js"></script>
+  </body>
+</html>
