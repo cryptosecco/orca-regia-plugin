@@ -231,6 +231,7 @@ That agent shows 66%, in amber.
 - `orca bot list` also asks your paired Orca servers, and one that hangs can keep it from answering: the last full list then stays on screen, marked as old, and is asked again every minute.
 - A bot that lives on a paired server gets a drawn icon or its emoji: its picture is a file on the server, which the plugin does not read.
 - Developed on macOS. The Windows and Linux support comes from contributors and is covered by tests that simulate those systems.
+- Tested on a real Windows 11 desktop (Orca 1.4.283, local) with 0.9.0: the CLI answers, the status bar and the panel load the bots. With 0.8.5 on the same Orca every CLI call failed, even with the CLI's full path set: so the worker there most likely still starts without `APPDATA`, and the fix is needed after 1.4.280 too.
 
 ## CLI marks
 
