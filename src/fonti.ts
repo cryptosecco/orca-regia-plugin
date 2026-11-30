@@ -52,8 +52,20 @@ export const FILE_DI_CASA = /^(bot\.json|avatar\.png|pfp\.(png|svg|jpg))$/
  * Dove l'app di Orca tiene le sue mascotte, su questa macchina. Il plugin non le porta con sé: le legge
  * da qui, dall'Orca di chi lo usa, come legge l'immagine caricata di un bot. Se la cartella non c'è
  * (un altro sistema, un'altra versione) il bot resta con l'icona disegnata.
+ * Le posizioni dipendono dal sistema: macOS ha un solo percorso noto; Windows installa sotto
+ * `%LOCALAPPDATA%\Programs` (per utente) o `Program Files`. Si provano tutte nell'ordine e vince
+ * la prima che contiene il file.
  */
-export const MASCOTTE_ORCA = ['/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets']
+export function mascotteOrca(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): readonly string[] {
+  if (platform === 'win32') {
+    const base = 'resources\\app.asar.unpacked\\out\\renderer\\assets'
+    const radici = [env.LOCALAPPDATA && `${env.LOCALAPPDATA}\\Programs\\orca`, env.ProgramFiles && `${env.ProgramFiles}\\orca`, env['ProgramFiles(x86)'] && `${env['ProgramFiles(x86)']}\\orca`].filter((x): x is string => Boolean(x))
+    return radici.map((r) => `${r}\\${base}`)
+  }
+  return ['/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets']
+}
+/** Compatibilità: la lista dei percorsi candidati, calcolata una volta. */
+export const MASCOTTE_ORCA = mascotteOrca()
 /** Il file di una mascotte dentro Orca: l'id (una lettera e una cifra), un trattino, l'impronta, `.svg`. */
 const FILE_MASCOTTA = /^([A-Z][0-9])-[A-Za-z0-9_-]{6,12}\.svg$/
 /** Un SVG da mostrare come immagine non deve portare codice né risorse esterne. */

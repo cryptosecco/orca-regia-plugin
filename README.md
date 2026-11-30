@@ -141,7 +141,7 @@ Without a state file set none of this exists: nothing is missing from the other 
 ## Limits
 
 - Orca's CLI returns up to 50 open items per bot and the last 40 messages; the panel shows those.
-- A bot's mascot is shown only where the Orca app is at its default macOS location. Elsewhere the bot gets a drawn icon derived from its name; uploaded pictures and emoji avatars work everywhere.
+- A bot's mascot is read from the Orca app at its default macOS location and, on Windows, under `%LOCALAPPDATA%\Programs\orca` or `Program Files`. Elsewhere the bot gets a drawn icon derived from its name; uploaded pictures and emoji avatars work everywhere.
 - Names in the message list are inferred: Orca's mail records terminals and sessions, not names.
 - Not tried on Windows or Linux.
 

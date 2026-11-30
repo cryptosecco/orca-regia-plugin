@@ -3,7 +3,7 @@
 // optional state file, the settings, and what the worker reads and launches.
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { COMANDI, leggiMascotta, leggiSandbox, type Dipendenze } from './fonti'
+import { COMANDI, leggiMascotta, leggiSandbox, mascotteOrca, type Dipendenze } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, orchestratoreTra, ordinaProgetti, proveFinite, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate } from './worker'
@@ -287,20 +287,41 @@ test('worker, with a state file: only that file is read, and only its folder is 
   assert.ok(f.letti.every((p) => p === stato || /\/\.orca\/bots\/[a-z]+\/bot\.json$/.test(p)), f.letti.join())
 })
 
+test('Windows mascot paths include Orca resources and macOS retains its app path', () => {
+  const windows = mascotteOrca('win32', {
+    LOCALAPPDATA: 'C:\\Users\\tester\\AppData\\Local',
+    ProgramFiles: 'C:\\Program Files',
+    'ProgramFiles(x86)': 'C:\\Program Files (x86)'
+  })
+  assert.deepEqual(windows, [
+    'C:\\Users\\tester\\AppData\\Local\\Programs\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets',
+    'C:\\Program Files\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets',
+    'C:\\Program Files (x86)\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets'
+  ])
+  assert.deepEqual(mascotteOrca('win32', { LOCALAPPDATA: 'D:\\Local' }), [
+    'D:\\Local\\Programs\\orca\\resources\\app.asar.unpacked\\out\\renderer\\assets'
+  ])
+  assert.deepEqual(mascotteOrca('win32', {}), [])
+  assert.deepEqual(mascotteOrca('darwin', {}), ['/Applications/Orca.app/Contents/Resources/app.asar.unpacked/out/renderer/assets'])
+})
+
 test('a bot\'s mascot is read from the Orca app on this machine, and only a plain, safe SVG is accepted', async () => {
   const cartella = '/Applications/Fake.app/assets'
   const svg = (dentro: string) => new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">${dentro}</svg>`)
-  const con = (nomi: Record<string, Uint8Array>, collegamento = false): Dipendenze => ({
+  const con = (nomi: Record<string, Uint8Array>, collegamento = false, assets = cartella): Dipendenze => ({
     ...finte().dip,
-    elenca: async (c) => (c === cartella ? Object.keys(nomi) : []),
+    elenca: async (c) => (c === assets ? Object.keys(nomi) : []),
     stato: async (p) => {
-      const b = nomi[p.slice(cartella.length + 1)]
+      const b = nomi[p.slice(assets.length + 1)]
       if (!b) throw new Error('ENOENT')
       return { file: !collegamento, byte: b.length, modificato: 5 }
     },
-    leggiByte: async (p) => nomi[p.slice(cartella.length + 1)]
+    leggiByte: async (p) => nomi[p.slice(assets.length + 1)]
   })
   const buono = svg('<path d="M0 0h8v8z"/>')
+  const windowsAssets = mascotteOrca('win32', { LOCALAPPDATA: 'C:\\Users\\tester\\AppData\\Local' })[0]
+  const windowsMascot = await leggiMascotta(con({ 'N1-AbCdEf12.svg': buono }, false, windowsAssets), 'N1', null, [windowsAssets])
+  assert.equal(windowsMascot?.url.startsWith('data:image/svg+xml;base64,'), true)
   const letta = await leggiMascotta(con({ 'N1-AbCdEf12.svg': buono, 'N1-cut-AbCdEf12.webp': buono }), 'N1', null, [cartella])
   assert.equal(letta?.url.startsWith('data:image/svg+xml;base64,'), true)
   assert.equal(letta?.impronta, `mascot:N1-AbCdEf12.svg:${buono.length}:5`)
