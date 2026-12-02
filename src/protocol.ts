@@ -13,6 +13,10 @@ export type AgenteScheda = {
 }
 
 export type Scheda = {
+  /** L'identificativo Orca di una cartella (`folder:<id>`) o di un worktree git (`<repo>::<path>`), quando `worktree ps` lo dà. */
+  id?: string
+  /** La cartella del bot genitore (`folder:<id>`), quando il worktree è un figlio creato da un bot. */
+  padre?: string
   progetto: string
   nome: string
   percorso: string
@@ -105,6 +109,8 @@ export type Bot = {
   specialita: string
   /** La sessione del bot nella sua casa, se Orca la elenca: dice se sta lavorando adesso. */
   sessione: { stato: string; da: number | null; percorso: string; terminale: string | null } | null
+  /** Il percorso della casa del bot, anche quando non ha ancora una sessione aperta. */
+  casaPercorso?: string
   chat: { ultimaAttivita: number | null; ultimoDetto: string; ultimaRichiesta: string }[]
   item: {
     uid: string

@@ -392,7 +392,13 @@ export const serverLetto = (scelta: string | null | undefined, via: string): boo
 export function normaSchede(worktrees: Grezzo[], casa = ''): Scheda[] {
   return (worktrees ?? []).map((w) => {
     const pr = w.linkedPR
+    const rawId = typeof w.worktreeId === 'string' && w.worktreeId.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(w.worktreeId) ? w.worktreeId : ''
+    const schedaId = /^folder:[A-Za-z0-9._:-]{1,128}$/.test(rawId) || /^[A-Za-z0-9._-]{1,128}::.+$/.test(rawId) ? rawId : ''
+    const rawPadre = typeof w.workspaceLineage?.parentWorkspaceKey === 'string' ? w.workspaceLineage.parentWorkspaceKey : ''
+    const padreId = /^folder:[A-Za-z0-9._:-]{1,128}$/.test(rawPadre) ? rawPadre : ''
     return {
+      ...(schedaId ? { id: schedaId } : {}),
+      ...(padreId ? { padre: padreId } : {}),
       progetto: String(w.repo ?? ''),
       nome: String(w.displayName ?? ''),
       // Il percorso di un server è di un altro computer: la casa di qui non lo accorcia, o un clic non lo ritroverebbe.
@@ -573,6 +579,7 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
       agente: nomeAgente(b.agent),
       specialita: corto(b.specialty, 150, casa),
       sessione: casaBot && sessione ? { stato: sessione.stato, da: sessione.da, percorso: casaBot.percorso, terminale: sessione.terminale } : null,
+      ...(casaBot?.percorso ? { casaPercorso: casaBot.percorso } : {}),
       chat: chat.slice(0, 1).map((c) => ({
         ultimaAttivita: ms(c.lastActivityAt),
         ultimoDetto: primaRiga(c.lastSaid, 130, casa).replace(/\*\*/g, ''),

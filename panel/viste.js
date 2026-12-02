@@ -94,7 +94,10 @@ export const info = (...righe) => ` data-info="${e(righe.flat().filter(Boolean).
 /** Un elemento del diagramma che si preme: col mouse, oppure con Tab e Invio. */
 const premibile = (chiaveFuoco, etichetta) => ` role="button" tabindex="0" data-k="${e(chiaveFuoco)}" aria-label="${e(etichetta)}"`
 /** La chat di un bot è la sua casa (~/.orca/bots/<nome>) come spazio di lavoro di Orca. */
-export const chatDi = (b) => (b && b.sessione && b.sessione.percorso ? { percorso: b.sessione.percorso, terminale: null, ...(b.server?.via ? { server: b.server.via } : {}) } : null)
+export const chatDi = (b) => {
+  const percorso = b && ((b.sessione && b.sessione.percorso) || b.casaPercorso)
+  return percorso ? { percorso, terminale: null, ...(b.server?.via ? { server: b.server.via } : {}) } : null
+}
 
 // ---------- intestazione: un avviso solo quando una fonte è ferma ----------
 /**

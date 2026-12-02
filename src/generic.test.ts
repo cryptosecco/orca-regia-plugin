@@ -1441,6 +1441,145 @@ test('a click on something of a server opens it on that server, or opens nothing
   assert.equal(d.host.callsOf('workspace.open').length, 0)
 })
 
+test('a paired-server bot chat opens via folder:<id> from worktree ps even when workspace.list only returns local workspaces', async () => {
+  const f = dueComputer()
+  const baseLancia = f.dip.lancia
+  const folderId = 'folder:0eae2c8e-edbf-4296-9c00-7847e30dacd4'
+  // Real Orca paired-server worktree ps returns `worktreeId: "folder:<uuid>"`, even when agents is empty.
+  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
+    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
+    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
+      const parsed = JSON.parse(out)
+      parsed.result.worktrees = parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: folderId, agents: [] }))
+      return JSON.stringify(parsed)
+    }
+    return out
+  }
+  const localOnly = [{ id: 'local-only', kind: 'worktree', name: 'main', path: f.casa, branch: 'main', hostId: 'local' }]
+  const host = mockHost({
+    results: { 'workspace.list': { workspaces: localOnly, truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': { opened: true }, 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } },
+    settings: {},
+    storage: letti('hub')
+  })
+  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
+  attivo = worker
+  const q = await worker.request('regia.aggiorna')
+  const lui = q.bot.find((b: any) => b.nome === 'Quill')
+  const V = await import('../panel/viste.js')
+  // Even with 0 open sessions (`sessione === null`), `chatDi` still resolves via `casaPercorso`.
+  assert.equal(lui.sessione, null)
+  const bersaglio = V.chatDi(lui)
+  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub' })
+  // Opens via the paired server's `folder:<uuid>` even though `workspace.list` omitted paired servers!
+  assert.deepEqual(await worker.request('regia.apri', bersaglio), { aperto: true, come: 'scheda' })
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: folderId })
+  // Negative control: local click on the same path MUST open the local workspace, NEVER the paired server's folderId.
+  assert.deepEqual(await worker.request('regia.apri', { percorso: f.casa, terminale: null }), { aperto: true, come: 'scheda' })
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'local-only' })
+})
+
+test('a cold-reaped worker clicking a paired-server bot chat immediately hydrates worktree ps and opens it', async () => {
+  const f = dueComputer()
+  const baseLancia = f.dip.lancia
+  const folderId = 'folder:0da583e1-07bc-4531-bd02-4e3a9383f837'
+  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
+    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
+    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
+      const parsed = JSON.parse(out)
+      parsed.result.worktrees = parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: folderId, agents: [] }))
+      return JSON.stringify(parsed)
+    }
+    return out
+  }
+  const host = mockHost({
+    results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': { opened: true }, 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } },
+    settings: {},
+    storage: letti('hub')
+  })
+  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
+  attivo = worker
+  // Click BEFORE any regia.quadro / regia.aggiorna / PRIMO_GIRO_MS timer has fired!
+  assert.deepEqual(await worker.request('regia.apri', { percorso: f.casa, terminale: null, server: 'hub' }), { aperto: true, come: 'scheda' })
+  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: folderId })
+})
+
+test('a paired-server spawned git worktree tries its worktreeId first and falls back to parent bot folder when Orca rejects remote worktree ids', async () => {
+  const f = dueComputer()
+  const baseLancia = f.dip.lancia
+  const botFolderId = 'folder:09d397fa-a7a5-4fde-b841-8714c8ff2cb7'
+  const wtPath = '/Users/demo/orca/workspaces/power-cut/ui3-dialogs-feedback'
+  const wtId = '340c0ac7-5860-453c-93c7-cc64c3af3425::' + wtPath
+  const unownedPath = '/Users/demo/orca/workspaces/other/standalone'
+  const unownedId = '99999999-5860-453c-93c7-cc64c3af3425::' + unownedPath
+  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
+    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
+    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
+      const parsed = JSON.parse(out)
+      parsed.result.worktrees = [
+        ...parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: botFolderId })),
+        {
+          workspaceKind: 'git',
+          worktreeId: wtId,
+          repo: 'power-cut',
+          displayName: 'ui3-dialogs-feedback',
+          path: wtPath,
+          branch: 'refs/heads/ui3-dialogs-feedback',
+          bot: 'Quill',
+          status: 'working',
+          workspaceLineage: { parentWorkspaceKey: botFolderId },
+          agents: [{ agentType: 'claude', state: 'working', address: 'orca_session_id:41129b6a-9a92-414a-b72f-0b69d76e5eda' }]
+        },
+        {
+          workspaceKind: 'git',
+          worktreeId: unownedId,
+          repo: 'other',
+          displayName: 'standalone',
+          path: unownedPath,
+          branch: 'refs/heads/standalone',
+          bot: null,
+          status: 'working',
+          agents: []
+        }
+      ]
+      return JSON.stringify(parsed)
+    }
+    return out
+  }
+  const openCalls: string[] = []
+  const host = mockHost({
+    results: {
+      'workspace.list': { workspaces: [{ id: 'local-dup', kind: 'worktree', name: 'standalone', path: unownedPath, branch: 'standalone', hostId: 'local' }], truncated: false },
+      'terminal.focus': { focused: false },
+      'workspace.open': (params: any) => {
+        openCalls.push(params.workspaceId)
+        if (params.workspaceId === botFolderId) return { opened: true }
+        throw new Error('no workspace has this id')
+      },
+      'commands.run': { ran: true },
+      'notifications.show': { delivered: true },
+      'statusBar.update': { ok: true }
+    },
+    settings: {},
+    storage: letti('hub')
+  })
+  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
+  attivo = worker
+  await worker.request('regia.aggiorna')
+
+  // 1. Owned paired-server git worktree tries its own worktreeId first, then opens parent bot folder cleanly
+  const res = await worker.request('regia.apri', { percorso: wtPath, terminale: 'orca_session_id:41129b6a-9a92-414a-b72f-0b69d76e5eda', server: 'hub' })
+  assert.equal(res.aperto, true)
+  assert.equal(res.come, 'scheda')
+  assert.match(res.motivo ?? '', /Opened Quill in Orca/)
+  assert.deepEqual(openCalls, [wtId, botFolderId])
+
+  // 2. Negative control: unowned paired-server git worktree reports accurate limitation and NEVER opens local-dup
+  const resUnowned = await worker.request('regia.apri', { percorso: unownedPath, terminale: null, server: 'hub' })
+  assert.equal(resUnowned.aperto, false)
+  assert.match(resUnowned.motivo ?? '', /paired-server git worktree/)
+  assert.ok(!openCalls.includes('local-dup'))
+})
+
 test('a server is asked by the name Orca gives, accents and spaces included; a name that is not one is never used', async () => {
   const f = dueComputer({ server: { name: 'Büro Mac', on: 'Büro Mac' } })
   const g = await leggiCliAGiri(f.dip, '', memoriaCli(), { tutto: true, server: '*' })

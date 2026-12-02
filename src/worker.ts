@@ -645,11 +645,11 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   async function apri(b: Bersaglio): Promise<{ aperto: boolean; come?: 'terminale' | 'scheda'; motivo?: string }> {
     const nonTrovato = { aperto: false, motivo: 'Cannot find this tab in Orca.' }
     const terminale = typeof b?.terminale === 'string' && /^[\w:.-]{1,120}$/.test(b.terminale) ? b.terminale : null
-    const percorso = typeof b?.percorso === 'string' && b.percorso.length < 1024 ? espandi(b.percorso, dip.casa) : null
     // Il server abbinato su cui sta la cosa da aprire; vuoto: questo computer.
     const server = typeof b?.server === 'string' ? b.server : ''
     if (server && !NOME_SERVER.test(server)) return nonTrovato
     if (server && !serverLetto((await caricaServer())?.via, server)) return { aperto: false, motivo: `That is on the paired server “${server}”, which Regia is not reading (Paired servers).` }
+    const percorso = typeof b?.percorso === 'string' && b.percorso.length < 1024 ? (server ? b.percorso : espandi(b.percorso, dip.casa)) : null
     if (terminale) {
       try {
         if ((await orca.host.call('terminal.focus', { terminalId: terminale })).focused) return { aperto: true, come: 'terminale' }
@@ -667,20 +667,78 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       }
       // Lo stesso percorso può esserci qui e su un server: vale solo una scheda del computer giusto.
       const diUnServer = (s: { host: string | null }): boolean => Boolean(s.host?.startsWith('runtime:'))
-      let adatte = schedeApi.filter((s) => !diUnServer(s))
-      if (server) {
-        const host = cli.parte?.server?.find((s) => s.via === server)?.host || `runtime:${server}`
-        adatte = schedeApi.filter((s) => s.host === host)
-      } else if (!schedaPer(adatte, percorso, dip.casa) && quadro?.fonti.ufficioDa === 'api') {
-        // Senza la CLI le voci vengono dall'elenco di Orca, che ha anche le schede dei server: quella è l'unica adatta.
-        adatte = schedeApi
+      const casaMatch = server ? '' : dip.casa
+      const schedaCli = () => {
+        if (!cli.parte?.schede?.length) return null
+        const stesse = cli.parte.schede.filter((x) => (x.server ?? '') === server)
+        const hit = schedaPer(
+          stesse.map((x, idx) => ({ id: String(idx), path: server ? x.percorso : espandi(x.percorso, casaMatch) })),
+          percorso,
+          casaMatch
+        )
+        return hit ? stesse[Number(hit.id)] ?? null : null
       }
-      const scheda = schedaPer(adatte, percorso, dip.casa)
+      const trova = () => {
+        let adatte = schedeApi.filter((s) => !diUnServer(s))
+        if (server) {
+          const host = cli.parte?.server?.find((s) => s.via === server)?.host || `runtime:${server}`
+          adatte = schedeApi.filter((s) => s.host === host)
+        } else if (!schedaPer(adatte, percorso, casaMatch) && quadro?.fonti.ufficioDa === 'api') {
+          // Senza la CLI le voci vengono dall'elenco di Orca, che ha anche le schede dei server: quella è l'unica adatta.
+          adatte = schedeApi
+        }
+        let s = schedaPer(adatte, percorso, casaMatch)
+        // `workspace.list` elenca spesso solo questo computer e omette le schede (cartelle `folder:<id>` e
+        // worktree git `<repo>::<path>`) dei server abbinati; `worktree ps --environment <server>` dà già
+        // l'id `worktreeId` che `workspace.open` può aprire nel renderer di Orca.
+        if (!s) {
+          const hit = schedaCli()
+          if (hit?.id) s = { id: hit.id, path: server ? hit.percorso : espandi(hit.percorso, casaMatch) }
+        }
+        return s
+      }
+      let scheda = trova()
+      // Dopo un riposo del worker (`worker reaped after idle period`), `cli.parte` è ancora null finché non parte il primo giro:
+      // un clic immediato su una chat o un worker di un server abbinato non deve fallire a freddo.
+      if (!scheda && server && !cli.parte?.schede?.some((x) => (x.server ?? '') === server && typeof x.id === 'string' && x.id.length > 0)) {
+        await (cli.parte ? tutto() : aggiorna()).catch(() => null)
+        scheda = trova()
+      }
       if (scheda) {
         try {
           await orca.host.call('workspace.open', { workspaceId: scheda.id })
           return { aperto: true, come: 'scheda' }
         } catch (e) {
+          // Su un server abbinato, `workspace.open` in Orca apre le cartelle (`folder:<id>`) ma rifiuta spesso
+          // i worktree git (`selector_not_found`): se il worktree appartiene a un bot dello stesso server,
+          // si apre la cartella del bot genitore in Orca invece di fallire a vuoto.
+          if (server && !scheda.id.startsWith('folder:')) {
+            const hit = schedaCli()
+            const padreFolder =
+              hit?.padre ||
+              (hit?.bot
+                ? cli.parte?.schede?.find(
+                    (x) => (x.server ?? '') === server && x.tipo === 'cartella' && x.bot === hit.bot && typeof x.id === 'string' && x.id.startsWith('folder:')
+                  )?.id
+                : undefined)
+            if (padreFolder) {
+              try {
+                await orca.host.call('workspace.open', { workspaceId: padreFolder })
+                const chi = hit?.bot || server
+                return {
+                  aperto: true,
+                  come: 'scheda',
+                  motivo: `Opened ${chi} in Orca (Orca's plugin API cannot focus paired-server git worktree tabs directly yet).`
+                }
+              } catch {
+                // Cade al motivo sotto.
+              }
+            }
+            return {
+              aperto: false,
+              motivo: `Orca's plugin API cannot open paired-server git worktree tabs directly yet (server “${server}”).`
+            }
+          }
           return { aperto: false, motivo: messaggio(e) }
         }
       }

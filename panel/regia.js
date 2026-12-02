@@ -318,7 +318,10 @@ async function apriInOrca(d) {
   } catch {
     esito = { aperto: false }
   }
-  if (esito.aperto) return
+  if (esito.aperto) {
+    if (esito.motivo) avviso(esito.motivo)
+    return
+  }
   // Orca non lo trova: se l'elemento ha un ripiego (la scheda del bot qui nel pannello) si va lì.
   if (d.ripiego && vai(d.ripiego)) avviso(T.pannello.openChatFallback)
   else avviso(esito.motivo || T.pannello.cannotOpen)
