@@ -28,6 +28,14 @@ const PRIMO_GIRO_MS = 1500
  * l'impostazione «refreshSeconds» dice in quanto tempo la rotazione fa il giro completo.
  */
 export const GIRO_CLI_MS = 4000
+/**
+ * Senza un pannello aperto il worker va a riposo: il giro sulla CLI parte una volta al minuto, e gli eventi di
+ * Orca non ne fanno partire altri. La barra di stato e gli avvisi restano vivi, solo più lenti. Il pannello si
+ * sente da quello che chiede: a ogni giro il worker lo avvisa (`regia.cambiato`) e lui rilegge il quadro.
+ */
+export const GIRO_A_RIPOSO_MS = 60_000
+/** Se dall'inizio del giro prima, e ancora da così, nessun pannello ha chiesto niente, non ce n'è uno aperto. */
+const PANNELLO_VIVO_MS = 15_000
 /** Dopo un evento di Orca o un file che cambia si aspetta un attimo, per prenderne più d'uno insieme. */
 const DOPO_EVENTO_MS = 400
 /** Mai due giri più vicini di così, nemmeno sotto una raffica di eventi. */
@@ -58,6 +66,9 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   let scadenza = Infinity
   let ultimoGiro = -Infinity
   let ultimoCli = -Infinity
+  // L'ultima richiesta di un pannello, e se il worker è a riposo perché nessun pannello è aperto.
+  let ultimoPannello = -Infinity
+  let riposo = false
   let viva = true
   // Cosa deve fare il prossimo giro: i file locali (Motore, case dei bot) si rileggono sempre, la CLI solo
   // se `cli`, e tutta insieme se `tutto` (il primo giro, e quando si preme «refresh»).
@@ -117,7 +128,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
    * I file che cambiano fanno partire un giro, senza aspettare il tempo: il file di stato facoltativo
    * (solo se le impostazioni ne indicano uno), la cartella delle case dei bot (un bot nuovo) e, in ogni casa, bot.json, avatar.png e pfp.*. Si guarda
    * e basta; a ogni giro l'elenco si riallinea (case nuove, file di stato cambiato o tolto, sguardi persi).
-   * Se uno sguardo perde un cambio c'è la rete di sicurezza: ogni giro a tempo (4 secondi) rilegge il
+   * Se uno sguardo perde un cambio c'è la rete di sicurezza: ogni giro a tempo (4 secondi, un minuto a riposo) rilegge il
    * bot.json di ogni bot e riguarda misura e data della sua immagine, sguardi o no.
    */
   function guarda(percorsoStato: string): void {
@@ -197,7 +208,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       }
     }
 
-    // La rete di sicurezza delle foto: a ogni giro, quindi almeno ogni 4 secondi, si rilegge il bot.json
+    // La rete di sicurezza delle foto: a ogni giro, quindi almeno ogni 4 secondi (un minuto a riposo), si rilegge il bot.json
     // di ogni bot (è lui che comanda) e si riguardano misura e data della sua immagine.
     try {
       foto = await leggiFoto(dip, undefined, foto)
@@ -597,10 +608,13 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       scadenza = Infinity
       inCorso = giro().finally(() => {
         inCorso = null
+        // Un pannello aperto chiede il quadro a ogni giro: se nessuno ha chiesto niente da prima che questo
+        // cominciasse, si va a riposo (un giro lento non conta come pannello chiuso).
+        riposo = ultimoPannello < ultimoGiro - PANNELLO_VIVO_MS
         // Qualcuno ha chiesto un giro mentre questo girava: parte appena si può. Altrimenti il prossimo
         // è quello a tempo sulla CLI.
         if (daFare.cli || daFare.ancora) programma(DOPO_EVENTO_MS)
-        else programma(GIRO_CLI_MS - (dip.adesso() - ultimoCli), true)
+        else programma(traGiriCli() - (dip.adesso() - ultimoCli), true)
       })
     }
     return inCorso
@@ -618,13 +632,27 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     timer = dip.dopo(attesa, () => {
       timer = null
       scadenza = Infinity
-      if (conCli || dip.adesso() - ultimoCli >= GIRO_CLI_MS) daFare.cli = true
+      if (conCli || dip.adesso() - ultimoCli >= traGiriCli()) daFare.cli = true
       void aggiorna().catch((e) => orca.log('giro: ' + messaggio(e)))
     })
   }
 
+  /** Ogni quanto parte il giro sulla CLI: ogni 4 secondi con un pannello aperto, ogni minuto a riposo. */
+  const traGiriCli = (): number => (riposo ? GIRO_A_RIPOSO_MS : GIRO_CLI_MS)
+
+  /** Un pannello ha chiesto qualcosa: è aperto. Se il worker era a riposo, un giro intero subito, così vede dati freschi. */
+  function visto(): void {
+    ultimoPannello = dip.adesso()
+    if (!riposo) return
+    riposo = false
+    daFare.tutto = true
+    chiedi(true)
+  }
+
   /** Qualcosa è cambiato (un evento di Orca, un file): un giro presto, con la CLI se serve. Mai due insieme. */
   function chiedi(conCli: boolean): void {
+    // A riposo quello che vuole la CLI aspetta il giro del minuto.
+    if (conCli && riposo) return
     if (conCli) daFare.cli = true
     // Il giro in corso potrebbe aver già letto: quando finisce ne parte un altro.
     daFare.ancora = true
@@ -688,8 +716,14 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     return nonTrovato
   }
 
-  orca.panels.handle('regia.quadro', async () => quadro ?? (await aggiorna()))
-  orca.panels.handle('regia.aggiorna', () => tutto())
+  orca.panels.handle('regia.quadro', async () => {
+    visto()
+    return quadro ?? (await aggiorna())
+  })
+  orca.panels.handle('regia.aggiorna', () => {
+    visto()
+    return tutto()
+  })
   orca.panels.handle('regia.apri', (bersaglio) => apri(bersaglio))
   // Un'opzione premuta nella coda: la scelta va al bot dell'impostazione, se c'è. Solo da un clic nel pannello, mai da un giro.
   orca.panels.handle('regia.scelta', (chiesta) => scegli(chiesta))

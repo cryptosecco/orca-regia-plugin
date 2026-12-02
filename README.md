@@ -61,7 +61,7 @@ It asks Orca for six capabilities:
 | Capability | Used for |
 |---|---|
 | `workspace:read` | listing workspaces, to take you to one on a click; hearing when one changes |
-| `agent:read` | hearing when an agent's status changes, to refresh at once |
+| `agent:read` | hearing when an agent's status changes, to refresh at once while the panel is open |
 | `workspace:write` | the click: show a workspace, focus a terminal, show the right sidebar. Nothing else is written |
 | `notifications:show` | the desktop notification; a setting turns it off |
 | `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, and which choices were already sent |
@@ -99,7 +99,7 @@ Everything works with nothing set. Settings → Plugins → Regia:
 | **Project order** | empty | Project names separated by commas, in the order you want their lanes. Others follow alphabetically. |
 | **Animations** | follow the system | "Off" stops them always. |
 | **Notify when something new is waiting on you** | on | |
-| **Slow refresh, in seconds** | 20 | The queue, agent states and messages are re-read every 4 seconds; everything else in turns, and this is how long a full turn takes (10 to 300). |
+| **Slow refresh, in seconds** | 20 | While the panel is open, the queue, agent states and messages are re-read every 4 seconds; everything else in turns, and this is how long a full turn takes (10 to 300). With no panel open the CLI is read once a minute, so the status bar and notifications can lag by up to a minute; opening the panel reads everything at once. |
 | **Bots not there yet** | empty | Names shown dashed in the diagram until a bot with that name exists. |
 | **State file (optional)** | empty | See "The optional state file" below. Empty: off. |
 | **Orca CLI executable** | empty | Only if the CLI is somewhere unusual. Empty: the CLI of the Orca app on this machine, then the PATH (`orca`; on Linux `orca-ide`, because a plain `orca` there is the GNOME screen reader and the plugin never runs it). |

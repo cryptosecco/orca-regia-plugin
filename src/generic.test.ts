@@ -7,7 +7,7 @@ import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/
 import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
-import { avvia, deactivate } from './worker'
+import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
 
 const NOW = Date.UTC(2026, 5, 10, 12, 0, 0)
 const con = (o: Partial<Opzioni>): Opzioni => ({ ...NEUTRE, ...o })
@@ -850,6 +850,42 @@ test('worker, with settings: the chosen bot holds the queue, animations off reac
   assert.equal(q.fermo, true)
   // A bot that exists is not "not there yet".
   assert.deepEqual(q.botInArrivo, ['Quill'])
+})
+
+test('worker: with no panel open the CLI is read once a minute and events add no reads; a panel that opens gets a full read at once', async () => {
+  const f = finte()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const { worker } = await monta(f)
+  const aTempo = async () => {
+    f.timer.at(-1)!.fn()
+    await new Promise((r) => setTimeout(r, 40))
+  }
+  // The first round, with nobody looking: everything is read, then the worker rests for a minute.
+  await aTempo()
+  const intero = f.lanci.length
+  assert.ok(intero > 0)
+  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
+  // An agent changes status while resting: nothing is launched, nothing is booked sooner.
+  ora += 5000
+  await worker.emit('agent.status.changed', { workspaceId: null, paneKey: 'p1', state: 'waiting', receivedAt: ora })
+  await new Promise((r) => setTimeout(r, 40))
+  assert.equal(f.lanci.length, intero)
+  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
+  // A minute after the last read the timed round reads the CLI, and the next one is a minute away again.
+  ora += GIRO_A_RIPOSO_MS - 5000
+  await aTempo()
+  const riposo = f.lanci.length - intero
+  assert.ok(riposo > 0 && riposo < intero, String(riposo))
+  assert.equal(f.timer.at(-1)!.ms, GIRO_A_RIPOSO_MS)
+  // The panel opens: it gets the picture it asked for, a full round follows at once, then a round every 4 seconds.
+  ora += 10_000
+  assert.ok(await worker.request('regia.quadro'))
+  assert.ok(f.timer.at(-1)!.ms < GIRO_CLI_MS)
+  const prima = f.lanci.length
+  await aTempo()
+  assert.equal(f.lanci.length - prima, intero)
+  assert.equal(f.timer.at(-1)!.ms, GIRO_CLI_MS)
 })
 
 test('worker, with a state file: only that file is read, and only its folder is watched', async () => {
