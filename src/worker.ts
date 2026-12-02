@@ -27,7 +27,7 @@ const PRIMO_GIRO_MS = 1500
  * degli agenti e la posta; il resto (item, lavori e chat degli altri bot, automazioni) va a rotazione, e
  * l'impostazione «refreshSeconds» dice in quanto tempo la rotazione fa il giro completo.
  */
-export const GIRO_CLI_MS = 4000
+export const GIRO_CLI_MS = 30_000
 /** Dopo un evento di Orca o un file che cambia si aspetta un attimo, per prenderne più d'uno insieme. */
 const DOPO_EVENTO_MS = 400
 /** Mai due giri più vicini di così, nemmeno sotto una raffica di eventi. */
@@ -185,15 +185,19 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (conCli) {
       ultimoCli = adesso
       try {
-        // La rotazione fa il giro completo nel tempo dell'impostazione: tra 10 e 300 secondi.
-        const quanti = Math.ceil((comandiARotazione(memoria.grezza?.bots.length ?? 0, 1 + (memoria.grezza?.server?.filter((s) => s.letto).length ?? 0)) * GIRO_CLI_MS) / (imp.secondi * 1000))
+        // La rotazione fa il giro completo nel tempo dell'impostazione (almeno 120s effettivi, max 4 comandi/giro per non saturare la CPU).
+        const rotazioneMs = Math.max(imp.secondi * 1000, 120_000)
+        const quanti = Math.min(4, Math.max(1, Math.ceil((comandiARotazione(memoria.grezza?.bots.length ?? 0, 1 + (memoria.grezza?.server?.filter((s) => s.letto).length ?? 0)) * GIRO_CLI_MS) / rotazioneMs)))
         // La coda si legge a ogni giro: gli item del bot scelto, o di tutti quando non ne è scelto nessuno.
         const orchestratore = quadro?.coda.presente && !quadro.coda.diTutti ? quadro.bot.find((b) => b.nome === quadro?.coda.bot)?.id : undefined
         const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via })
         itemLetti = new Set(grezza.letti)
-        cli = { parte: normaCli(grezza, dip.casa), quando: adesso, errore: null }
+        cli = { parte: normaCli(grezza, dip.casa), quando: dip.adesso(), errore: null }
       } catch (e) {
         cli = { ...cli, errore: messaggio(e) }
+      } finally {
+        // Misura la pausa dalla FINE del giro CLI, così un giro lento non riparte subito a ciclo continuo.
+        ultimoCli = dip.adesso()
       }
     }
 
@@ -728,7 +732,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   })
 
   for (const evento of ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'] as const) {
-    orca.events.on(evento, () => chiedi(true))
+    // Host events update live via in-process workspace.list; CLI polls stay on their own cadence (never fork-bomb on tab clicks).
+    orca.events.on(evento, () => chiedi(false))
   }
   orca.settings.onDidChange?.(() => chiedi(true))
 

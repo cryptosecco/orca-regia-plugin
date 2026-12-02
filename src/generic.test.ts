@@ -4,10 +4,10 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
+import { argomentiDi, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, INSIEME_COI_SERVER, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
-import { avvia, deactivate } from './worker'
+import { avvia, deactivate, GIRO_CLI_MS } from './worker'
 
 const NOW = Date.UTC(2026, 5, 10, 12, 0, 0)
 const con = (o: Partial<Opzioni>): Opzioni => ({ ...NEUTRE, ...o })
@@ -1922,4 +1922,45 @@ test('a context window needs both numbers, above zero: otherwise it is missing, 
   const con = (contesto: unknown, finestra: unknown) => normaMotore({ aggiornato: NOW, progetti: [{ nome: 'x', agenti: [{ nome: 'a', contesto, finestra }] }] }, []).progetti[0].agenti[0]
   assert.deepEqual([con(500_000, 1_000_000), con(1, 3)].map((a) => a.contestoPct), [50, 33])
   for (const [c, f] of [[undefined, undefined], [500, undefined], [undefined, 500], [0, 500], [500, 0], [-1, 500], ['500', 1000], [null, null], [500, 'x']]) assert.equal(con(c, f).contestoPct, null, JSON.stringify([c, f]))
+})
+
+test('CLI polling sleeps a full GIRO_CLI_MS after a slow cycle and runs sequentially (no CPU loop)', async () => {
+  assert.equal(INSIEME_COI_SERVER, 1)
+  let ora = NOW
+  let inFlight = 0
+  let maxInFlight = 0
+  let scheduledMs: number[] = []
+  let nextTimer: (() => void) | null = null
+  const f = finte()
+  const baseLancia = f.dip.lancia
+  f.dip.adesso = () => ora
+  f.dip.lancia = async (exe, args, scad) => {
+    inFlight++
+    if (inFlight > maxInFlight) maxInFlight = inFlight
+    // Simulate a slow multi-server CLI cycle (each call takes 2s -> total > old 4s GIRO_CLI_MS)
+    ora += 2000
+    try {
+      return await baseLancia(exe, args, scad)
+    } finally {
+      inFlight--
+    }
+  }
+  f.dip.dopo = (ms, fn) => {
+    scheduledMs.push(ms)
+    nextTimer = fn
+    return { annulla: () => { if (nextTimer === fn) nextTimer = null } }
+  }
+  const { worker } = await monta(f)
+  scheduledMs = []
+  await worker.request('regia.aggiorna')
+  assert.equal(maxInFlight, 1, 'CLI subprocesses must run sequentially, never spawning parallel Electron runtimes')
+  assert.equal(scheduledMs[scheduledMs.length - 1], GIRO_CLI_MS, 'next CLI poll must sleep a full GIRO_CLI_MS after completion')
+
+  // Host workspace events must refresh via in-process API without triggering a CLI burst
+  const cliBefore = f.lanci.length
+  await worker.emit('workspace.changed', { context: { workspaceId: 'wt-1', branch: 'main', displayName: 'demo', terminals: [] } })
+  ora += 1500
+  nextTimer?.()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(f.lanci.length, cliBefore, 'workspace.changed must not spawn a CLI poll cycle')
 })

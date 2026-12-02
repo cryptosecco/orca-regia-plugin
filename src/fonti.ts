@@ -467,8 +467,8 @@ const IRRAGGIUNGIBILE = /unreachable|unavailable|not reachable|time[d ]?[ -]?out
 async function aGruppi(passi: (() => Promise<void>)[], n: number): Promise<void> {
   for (let i = 0; i < passi.length; i += n) await Promise.all(passi.slice(i, i + n).map((p) => p()))
 }
-/** Quanti comandi insieme verso i server: ognuno passa per la rete e costa più di un secondo, sei insieme poco più di due. */
-export const INSIEME_COI_SERVER = 6
+/** Quanti comandi insieme verso i server: 1 alla volta evita di avviare più runtime Electron/Node in parallelo. */
+export const INSIEME_COI_SERVER = 1
 /** I server che `bot list` non è riuscito a leggere in tempo (`unreachable`): ne lascia fuori i bot, e li nomina. */
 const lasciatiFuori = (risposta: any): string[] => (Array.isArray(risposta?.unreachable) ? risposta.unreachable.map((u: any) => String(u?.name ?? '')).filter(Boolean) : [])
 
@@ -696,7 +696,8 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const schede: Passo[] = scelta ? [...letti].map((l) => passo(l, 'schede')) : [{ posto: QUI, fai: async () => void (qui = await diPosto(QUI, 'schede')) }]
   const passi = [...subito, ...aTurno, ...schede, ...luoghi.map((l) => passo(l, 'posta')), ...luoghi.map((l) => passo(l, 'operai'))]
   const per = (remoti: boolean) => passi.filter((p) => Boolean(p.posto) === remoti).map((p) => p.fai)
-  await Promise.all([aGruppi(per(false), 1), aGruppi(per(true), INSIEME_COI_SERVER)])
+  await aGruppi(per(false), 1)
+  await aGruppi(per(true), INSIEME_COI_SERVER)
   if (!scelta) noti = serverNoti(bots, qui, mem.noti)
   // Un server che ha risposto a tutto quello che gli è stato chiesto in questo giro non è più muto.
   for (const via of risposto) if (!muti.has(via)) delete mem.muti[via]
