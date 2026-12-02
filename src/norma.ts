@@ -5,7 +5,7 @@
 // messaggio o di un prompt.
 import { EDIZIONE } from './edizione'
 import { NOME, opzioniPredefinite, type Opzioni } from './opzioni'
-import type { Agente, Attesa, Bot, Coda, Figlio, Fonti, Messaggio, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
+import type { Agente, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Messaggio, OffertaBot, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
 
 type Grezzo = any
 
@@ -239,6 +239,56 @@ export function normaDomanda(q: Grezzo, casa = ''): import('./protocol').Domanda
     chiede: domande[0]?.chiede ?? '',
     domande
   }
+}
+
+const NOME_BOT_OFFERTA = /^[A-Za-z][A-Za-z0-9._-]{1,47}$/
+const ID_CHAT_VALIDO = /^[A-Za-z0-9_.:-]{1,100}$/
+const PAROLE_NON_BOT = new Set([
+  'create', 'bot', 'card', 'chat', 'orca', 'antigravity', 'claude', 'codex', 'gemini',
+  'this', 'that', 'the', 'new', 'for', 'via', 'with', 'from', 'your', 'owner', 'lead'
+])
+const NOME_BOT_DA_TESTO: RegExp[] = [
+  /(?:propos(?:ed|ing)|suggests?\s+a\s+new\s+bot[,\s]+|create\s+bot\s+for|new\s+bot\s+named?)\s+([A-Za-z][A-Za-z0-9._-]{1,47})/i,
+  /\bon\s+the\s+([A-Za-z][A-Za-z0-9._-]{1,47})\s+card\b/i,
+  /--name\s+["']?([A-Za-z][A-Za-z0-9._-]{1,47})["']?/i
+]
+
+function pulisciNomeBot(x: unknown): string {
+  const s = String(x ?? '').trim()
+  return NOME_BOT_OFFERTA.test(s) && !PAROLE_NON_BOT.has(s.toLowerCase()) ? s : ''
+}
+
+/**
+ * Riconosce un item `needs_you` che aspetta una carta «Create bot» (`bot-create-offer`): Orca la disegna solo
+ * nella chat del bot e mai nella vista dell'item, quindi Regia la mette in evidenza con un clic diretto alla chat.
+ * Ignora item chiusi/in corso e domande con opzioni rapide già pronte (niente falsi positivi).
+ */
+export function offertaCreaBot(item: Grezzo, domanda: Domanda | null): OffertaBot | null {
+  if (!item || String(item.status ?? '') !== 'needs_you') return null
+  const strutturata =
+    item.botCreateOffer?.proposal ??
+    item.botCreateOffer ??
+    item.question?.botCreateOffer?.proposal ??
+    item.question?.botCreateOffer ??
+    null
+  if (strutturata && typeof strutturata === 'object') {
+    return { nome: pulisciNomeBot(strutturata.name) }
+  }
+  if (domanda?.domande.some((d) => d.opzioni.length > 0)) return null
+  const testo = [item.question?.text, item.question?.gist, item.question?.ask?.context, domanda?.contesto]
+    .filter((x): x is string => typeof x === 'string' && x.length > 0)
+    .join('\n')
+  if (!testo) return null
+  const piano = testo.replace(/[*`]/g, '')
+  const segnaleForte = /\bbot-create-offer\b|\borca(?:-ide)?\s+bot\s+create\s+--offer\b/i.test(piano)
+  const segnaleCarta = /\bcreate\s+bot\b/i.test(piano) && /\b(?:card|chat|press|click|accept|propos\w*|offer\w*|suggest\w*|spin\s+it\s+up)\b/i.test(piano)
+  if (!segnaleForte && !segnaleCarta) return null
+  for (const re of NOME_BOT_DA_TESTO) {
+    const m = re.exec(piano)
+    const nome = pulisciNomeBot(m?.[1])
+    if (nome) return { nome }
+  }
+  return { nome: '' }
 }
 
 const STATI: Record<string, string> = {
@@ -530,6 +580,10 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     for (const c of chat) chatDi.set(String(c.id), nome)
     const item = (dati.item?.items ?? []).map((i: Grezzo) => {
       const domanda = normaDomanda(i.question, casa)
+      const rawChatId = typeof i.chat?.id === 'string' ? i.chat.id.trim() : ''
+      const chatId = ID_CHAT_VALIDO.test(rawChatId) ? rawChatId : ''
+      const chatTitolo = corto(i.chat?.title, 120, casa)
+      const creaBot = offertaCreaBot(i, domanda)
       const consegne = (i.links ?? []).map((l: Grezzo) => {
         if (l.ref) consegnaDi.set(String(l.ref), { bot: nome, titolo: String(l.title ?? '') })
         return {
@@ -546,6 +600,9 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
         titolo: corto(i.title, 140, casa),
         stato: String(i.status ?? ''),
         domanda,
+        ...(chatId ? { chatId } : {}),
+        ...(chatTitolo ? { chatTitolo } : {}),
+        ...(creaBot ? { creaBot } : {}),
         consegne,
         ultimaAttivita: ms(i.lastActivityAt),
         nato: ms(i.createdAt)
@@ -1129,6 +1186,20 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
     .map(({ b, i }) => {
       const t = leggiTitolo(i.titolo, adesso, o)
       const oggi = t.priorita === 0 || (t.scadenza !== null && t.scadenza <= stasera)
+      const creaBot = i.creaBot
+        ? {
+            ...i.creaBot,
+            ...(i.creaBot.nome &&
+            bot.some(
+              (x) =>
+                !x.soloMotore &&
+                x.nome.toLowerCase() === i.creaBot!.nome.toLowerCase() &&
+                (x.server?.via ?? '') === (b.server?.via ?? '')
+            )
+              ? { giaCreato: true }
+              : {})
+          }
+        : undefined
       return {
         // Due bot possono avere un item con lo stesso uid: con tutti in coda la chiave porta anche il bot.
         uid: diTutti ? `${b.id}:${i.uid}` : i.uid,
@@ -1136,6 +1207,9 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
         titolo: i.titolo,
         stato: i.stato,
         domanda: i.domanda,
+        ...(i.chatId ? { chatId: i.chatId } : {}),
+        ...(i.chatTitolo ? { chatTitolo: i.chatTitolo } : {}),
+        ...(creaBot ? { creaBot } : {}),
         da: i.ultimaAttivita,
         chi: chiLavora(i, progetti, t.progetto),
         priorita: (oggi ? 0 : t.priorita) as TitoloLetto['priorita'],

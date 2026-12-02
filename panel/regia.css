@@ -418,6 +418,19 @@ h2 small.num { margin-left: auto; color: var(--testo); font-weight: 600; font-si
 .scelta .spunta { color: var(--verde); font-weight: 700; margin-left: auto; flex: none; }
 .nota-multi { font-size: 10.5px; }
 .dopo-scelta { font-size: 11px; color: var(--c); overflow-wrap: anywhere; }
+/* Avviso in coda per una carta «Create bot» che Orca disegna solo nella chat del bot. */
+.crea-bot { display: grid; gap: 6px; padding: 10px 11px; margin-bottom: 8px; border: 1px solid var(--ambra); border-left-width: 3px; background: var(--pan); min-width: 0; }
+.crea-bot.creato { border-color: var(--verde); }
+.cb-testa { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.cb-badge { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ambra); }
+.crea-bot.creato .cb-badge { color: var(--verde); }
+.cb-nome { font-size: 12px; color: var(--testo); }
+.cb-dove { font-size: 10.5px; color: var(--tenue); }
+.cb-testo { font-size: 11.5px; color: var(--testo2); margin: 0; overflow-wrap: anywhere; }
+.cb-chat { font-size: 10.5px; color: var(--tenue); }
+.cb-apri { justify-self: start; padding: 5px 10px; border: 1px solid var(--ambra); background: var(--carta); color: var(--testo); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.cb-apri:hover { border-color: var(--menta); color: var(--menta); }
+.crea-bot.creato .cb-apri { border-color: var(--verde); }
 /* Il menu «Send choices to» sotto «Decide now»: come il filtro dei progetti; acceso (menta) quando c'è un bot. */
 .invio-scelte { margin-top: 10px; font-size: 11px; min-width: 0; }
 .invio-scelte .scegli { max-width: 100%; }
