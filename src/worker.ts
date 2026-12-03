@@ -10,8 +10,8 @@
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, mandaScelta, memoriaCli, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
-import { attesaNuove, botScelteDa, chiaveScelta, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
+import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
+import { attesaNuove, botScelteDa, chiaveScelta, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
 import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
@@ -667,77 +667,48 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       }
       // Lo stesso percorso può esserci qui e su un server: vale solo una scheda del computer giusto.
       const diUnServer = (s: { host: string | null }): boolean => Boolean(s.host?.startsWith('runtime:'))
-      const casaMatch = server ? '' : dip.casa
-      const schedaCli = () => {
-        if (!cli.parte?.schede?.length) return null
-        const stesse = cli.parte.schede.filter((x) => (x.server ?? '') === server)
-        const hit = schedaPer(
-          stesse.map((x, idx) => ({ id: String(idx), path: server ? x.percorso : espandi(x.percorso, casaMatch) })),
-          percorso,
-          casaMatch
-        )
-        return hit ? stesse[Number(hit.id)] ?? null : null
+      let adatte = schedeApi.filter((s) => !diUnServer(s))
+      if (server) {
+        const host = cli.parte?.server?.find((s) => s.via === server)?.host || `runtime:${server}`
+        adatte = schedeApi.filter((s) => s.host === host)
+      } else if (!schedaPer(adatte, percorso, dip.casa) && quadro?.fonti.ufficioDa === 'api') {
+        // Senza la CLI le voci vengono dall'elenco di Orca, che ha anche le schede dei server: quella è l'unica adatta.
+        adatte = schedeApi
       }
-      const trova = () => {
-        let adatte = schedeApi.filter((s) => !diUnServer(s))
-        if (server) {
-          const host = cli.parte?.server?.find((s) => s.via === server)?.host || `runtime:${server}`
-          adatte = schedeApi.filter((s) => s.host === host)
-        } else if (!schedaPer(adatte, percorso, casaMatch) && quadro?.fonti.ufficioDa === 'api') {
-          // Senza la CLI le voci vengono dall'elenco di Orca, che ha anche le schede dei server: quella è l'unica adatta.
-          adatte = schedeApi
+      // `workspace.list` spesso elenca solo questo computer: l'id che `workspace.open` apre (`folder:<id>` per una cartella,
+      // `<repo>::<percorso>` per un worktree git) di una scheda di un server abbinato sta nella riga di `worktree ps` di quel server.
+      const diQuelPosto = (memoria.grezza?.schede ?? []).filter((w: any) => (w?._server ?? '') === server)
+      let righe = schedeApribili(diQuelPosto)
+      let scheda = schedaPer(adatte, percorso, dip.casa) ?? schedaPer(righe, percorso, dip.casa)
+      // A freddo (dopo un riposo del worker, nessuna riga di quel server) si legge solo `worktree ps` di quel server, non un
+      // giro intero. Un server che non ha risposto da meno di un minuto non si richiede; uno già letto, anche senza id, aspetta il giro.
+      if (!scheda && server && !diQuelPosto.length) {
+        const lette = await leggiSchedeDi(dip, (await leggiImpostazioni()).orca, memoria, server)
+        if (lette) {
+          righe = schedeApribili(lette)
+          scheda = schedaPer(righe, percorso, dip.casa)
         }
-        let s = schedaPer(adatte, percorso, casaMatch)
-        // `workspace.list` elenca spesso solo questo computer e omette le schede (cartelle `folder:<id>` e
-        // worktree git `<repo>::<path>`) dei server abbinati; `worktree ps --environment <server>` dà già
-        // l'id `worktreeId` che `workspace.open` può aprire nel renderer di Orca.
-        if (!s) {
-          const hit = schedaCli()
-          if (hit?.id) s = { id: hit.id, path: server ? hit.percorso : espandi(hit.percorso, casaMatch) }
-        }
-        return s
-      }
-      let scheda = trova()
-      // Dopo un riposo del worker (`worker reaped after idle period`), `cli.parte` è ancora null finché non parte il primo giro:
-      // un clic immediato su una chat o un worker di un server abbinato non deve fallire a freddo.
-      if (!scheda && server && !cli.parte?.schede?.some((x) => (x.server ?? '') === server && typeof x.id === 'string' && x.id.length > 0)) {
-        await (cli.parte ? tutto() : aggiorna()).catch(() => null)
-        scheda = trova()
       }
       if (scheda) {
         try {
           await orca.host.call('workspace.open', { workspaceId: scheda.id })
           return { aperto: true, come: 'scheda' }
         } catch (e) {
-          // Su un server abbinato, `workspace.open` in Orca apre le cartelle (`folder:<id>`) ma rifiuta spesso
-          // i worktree git (`selector_not_found`): se il worktree appartiene a un bot dello stesso server,
-          // si apre la cartella del bot genitore in Orca invece di fallire a vuoto.
-          if (server && !scheda.id.startsWith('folder:')) {
-            const hit = schedaCli()
-            const padreFolder =
-              hit?.padre ||
-              (hit?.bot
-                ? cli.parte?.schede?.find(
-                    (x) => (x.server ?? '') === server && x.tipo === 'cartella' && x.bot === hit.bot && typeof x.id === 'string' && x.id.startsWith('folder:')
-                  )?.id
-                : undefined)
-            if (padreFolder) {
+          // Orca rifiuta un worktree git di un server abbinato con `selector_not_found`: si apre la casa del suo bot, o la
+          // cartella genitore se è una di quel server. Ogni altro errore si dice com'è.
+          const id = scheda.id
+          const riga = server && (e as { code?: unknown })?.code === 'selector_not_found' ? (righe.find((r) => r.id === id) ?? schedaPer(righe, percorso, dip.casa)) : undefined
+          if (riga && !riga.cartella) {
+            const cartella = cartellaDi(riga, righe)
+            if (cartella) {
               try {
-                await orca.host.call('workspace.open', { workspaceId: padreFolder })
-                const chi = hit?.bot || server
-                return {
-                  aperto: true,
-                  come: 'scheda',
-                  motivo: `Opened ${chi} in Orca (Orca's plugin API cannot focus paired-server git worktree tabs directly yet).`
-                }
+                await orca.host.call('workspace.open', { workspaceId: cartella.id })
+                return { aperto: true, come: 'scheda', motivo: `Opened ${cartella.nome || riga.bot || server} in Orca: Orca cannot open a git worktree of a paired server yet.` }
               } catch {
-                // Cade al motivo sotto.
+                // Resta il motivo di sotto.
               }
             }
-            return {
-              aperto: false,
-              motivo: `Orca's plugin API cannot open paired-server git worktree tabs directly yet (server “${server}”).`
-            }
+            return { aperto: false, motivo: `Orca cannot open a git worktree of the paired server “${server}” yet.` }
           }
           return { aperto: false, motivo: messaggio(e) }
         }

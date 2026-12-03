@@ -1441,143 +1441,173 @@ test('a click on something of a server opens it on that server, or opens nothing
   assert.equal(d.host.callsOf('workspace.open').length, 0)
 })
 
-test('a paired-server bot chat opens via folder:<id> from worktree ps even when workspace.list only returns local workspaces', async () => {
-  const f = dueComputer()
-  const baseLancia = f.dip.lancia
-  const folderId = 'folder:0eae2c8e-edbf-4296-9c00-7847e30dacd4'
-  // Real Orca paired-server worktree ps returns `worktreeId: "folder:<uuid>"`, even when agents is empty.
+/** The server `hub` of `dueComputer` gives these rows to `worktree ps` (`casa`: its row for Quill's home); every command launched is kept. */
+function conRighe(f: ReturnType<typeof dueComputer>, righe: (casa: any) => any[]): string[][] {
+  const base = f.dip.lancia
+  const lanciati: string[][] = []
   f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
-    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
-    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
-      const parsed = JSON.parse(out)
-      parsed.result.worktrees = parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: folderId, agents: [] }))
-      return JSON.stringify(parsed)
-    }
-    return out
+    lanciati.push(argomenti)
+    const out = await base(eseguibile, argomenti, scadenzaMs)
+    if (!argomenti.includes('--environment') || !argomenti.includes('ps')) return out
+    const d = JSON.parse(out)
+    d.result.worktrees = righe(d.result.worktrees[0])
+    return JSON.stringify(d)
   }
-  const localOnly = [{ id: 'local-only', kind: 'worktree', name: 'main', path: f.casa, branch: 'main', hostId: 'local' }]
+  return lanciati
+}
+/** A worker reading the server `hub`, where `apri(id)` answers `workspace.open` and every id asked is kept. */
+async function montaApri(apri: (id: string) => unknown, f: ReturnType<typeof dueComputer>, workspaces: any[] = []) {
+  const aperti: string[] = []
   const host = mockHost({
-    results: { 'workspace.list': { workspaces: localOnly, truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': { opened: true }, 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } },
+    results: { 'workspace.list': { workspaces, truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': (p: any) => (aperti.push(p.workspaceId), apri(p.workspaceId)), 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } },
     settings: {},
     storage: letti('hub')
   })
   const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
   attivo = worker
+  return { worker, aperti }
+}
+const CASA_QUILL = 'folder:demo-quill-home'
+const aperta = () => ({ opened: true })
+const nonLaTrova = (id: string) => {
+  if (id.includes('::')) throw Object.assign(new Error('No workspace matches that selector'), { code: 'selector_not_found' })
+  return { opened: true }
+}
+
+test('a server bot\'s chat opens by the id of its row in that server\'s `worktree ps`, also when Orca\'s workspace list leaves the server out', async () => {
+  const f = dueComputer()
+  const lanciati = conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL, agents: [] }])
+  const { worker, aperti } = await montaApri(aperta, f, [{ id: 'demo-local', kind: 'worktree', name: 'main', path: f.casa, branch: 'main', hostId: 'local' }])
   const q = await worker.request('regia.aggiorna')
+  const dopoIlGiro = lanciati.length
   const lui = q.bot.find((b: any) => b.nome === 'Quill')
-  const V = await import('../panel/viste.js')
-  // Even with 0 open sessions (`sessione === null`), `chatDi` still resolves via `casaPercorso`.
+  // No session open in its home: the chat is still its home.
   assert.equal(lui.sessione, null)
-  const bersaglio = V.chatDi(lui)
-  assert.deepEqual(bersaglio, { percorso: f.casa, terminale: null, server: 'hub' })
-  // Opens via the paired server's `folder:<uuid>` even though `workspace.list` omitted paired servers!
-  assert.deepEqual(await worker.request('regia.apri', bersaglio), { aperto: true, come: 'scheda' })
-  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: folderId })
-  // Negative control: local click on the same path MUST open the local workspace, NEVER the paired server's folderId.
+  const V = await import('../panel/viste.js')
+  const chat = V.chatDi(lui)
+  assert.deepEqual(chat, { percorso: f.casa, terminale: null, server: 'hub' })
+  assert.deepEqual(await worker.request('regia.apri', chat), { aperto: true, come: 'scheda' })
+  assert.deepEqual(aperti, [CASA_QUILL])
+  // The round already read it: the click launches nothing.
+  assert.equal(lanciati.length, dopoIlGiro)
+  // The same path on this computer opens this computer's workspace, never the server's.
   assert.deepEqual(await worker.request('regia.apri', { percorso: f.casa, terminale: null }), { aperto: true, come: 'scheda' })
-  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: 'local-only' })
+  assert.deepEqual(aperti, [CASA_QUILL, 'demo-local'])
 })
 
-test('a cold-reaped worker clicking a paired-server bot chat immediately hydrates worktree ps and opens it', async () => {
+test('Orca\'s ids and parent folders stay in the worker: the panel gets neither', async () => {
   const f = dueComputer()
-  const baseLancia = f.dip.lancia
-  const folderId = 'folder:0da583e1-07bc-4531-bd02-4e3a9383f837'
-  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
-    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
-    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
-      const parsed = JSON.parse(out)
-      parsed.result.worktrees = parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: folderId, agents: [] }))
-      return JSON.stringify(parsed)
-    }
-    return out
-  }
-  const host = mockHost({
-    results: { 'workspace.list': { workspaces: [], truncated: false }, 'terminal.focus': { focused: false }, 'workspace.open': { opened: true }, 'commands.run': { ran: true }, 'notifications.show': { delivered: true }, 'statusBar.update': { ok: true } },
-    settings: {},
-    storage: letti('hub')
-  })
-  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
-  attivo = worker
-  // Click BEFORE any regia.quadro / regia.aggiorna / PRIMO_GIRO_MS timer has fired!
+  const wt = '/home/demo-server/orca/workspaces/orbit-api/retry-budget'
+  conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL }, { workspaceKind: 'git', worktreeId: 'demo-repo::' + wt, repo: 'orbit-api', displayName: 'retry-budget', path: wt, bot: 'Quill', status: 'working', workspaceLineage: { parentWorkspaceKey: CASA_QUILL }, agents: [] }])
+  const { worker } = await montaApri(aperta, f)
+  const testo = JSON.stringify(await worker.request('regia.aggiorna'))
+  assert.ok(testo.includes('retry-budget'))
+  assert.ok(!testo.includes(CASA_QUILL) && !testo.includes('demo-repo::') && !testo.includes('"padre"'))
+})
+
+test('a click right after the worker woke reads only that server\'s `worktree ps`, not a whole round', async () => {
+  const f = dueComputer()
+  const lanciati = conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL, agents: [] }])
+  const { worker, aperti } = await montaApri(aperta, f)
+  // Before any round: nothing read yet.
   assert.deepEqual(await worker.request('regia.apri', { percorso: f.casa, terminale: null, server: 'hub' }), { aperto: true, come: 'scheda' })
-  assert.deepEqual(host.callsOf('workspace.open').at(-1), { workspaceId: folderId })
+  assert.deepEqual(aperti, [CASA_QUILL])
+  assert.equal(lanciati.length, 1)
+  assert.ok(lanciati[0].includes('ps') && lanciati[0].join(' ').includes('--environment hub'))
 })
 
-test('a paired-server spawned git worktree tries its worktreeId first and falls back to parent bot folder when Orca rejects remote worktree ids', async () => {
+test('a server read by a round whose rows carry no ids is not asked again on every click', async () => {
   const f = dueComputer()
-  const baseLancia = f.dip.lancia
-  const botFolderId = 'folder:09d397fa-a7a5-4fde-b841-8714c8ff2cb7'
-  const wtPath = '/Users/demo/orca/workspaces/power-cut/ui3-dialogs-feedback'
-  const wtId = '340c0ac7-5860-453c-93c7-cc64c3af3425::' + wtPath
-  const unownedPath = '/Users/demo/orca/workspaces/other/standalone'
-  const unownedId = '99999999-5860-453c-93c7-cc64c3af3425::' + unownedPath
-  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
-    const out = await baseLancia(eseguibile, argomenti, scadenzaMs)
-    if (argomenti.includes('ps') && argomenti.includes('--environment')) {
-      const parsed = JSON.parse(out)
-      parsed.result.worktrees = [
-        ...parsed.result.worktrees.map((w: any) => ({ ...w, worktreeId: botFolderId })),
-        {
-          workspaceKind: 'git',
-          worktreeId: wtId,
-          repo: 'power-cut',
-          displayName: 'ui3-dialogs-feedback',
-          path: wtPath,
-          branch: 'refs/heads/ui3-dialogs-feedback',
-          bot: 'Quill',
-          status: 'working',
-          workspaceLineage: { parentWorkspaceKey: botFolderId },
-          agents: [{ agentType: 'claude', state: 'working', address: 'orca_session_id:41129b6a-9a92-414a-b72f-0b69d76e5eda' }]
-        },
-        {
-          workspaceKind: 'git',
-          worktreeId: unownedId,
-          repo: 'other',
-          displayName: 'standalone',
-          path: unownedPath,
-          branch: 'refs/heads/standalone',
-          bot: null,
-          status: 'working',
-          agents: []
-        }
-      ]
-      return JSON.stringify(parsed)
-    }
-    return out
-  }
-  const openCalls: string[] = []
-  const host = mockHost({
-    results: {
-      'workspace.list': { workspaces: [{ id: 'local-dup', kind: 'worktree', name: 'standalone', path: unownedPath, branch: 'standalone', hostId: 'local' }], truncated: false },
-      'terminal.focus': { focused: false },
-      'workspace.open': (params: any) => {
-        openCalls.push(params.workspaceId)
-        if (params.workspaceId === botFolderId) return { opened: true }
-        throw new Error('no workspace has this id')
-      },
-      'commands.run': { ran: true },
-      'notifications.show': { delivered: true },
-      'statusBar.update': { ok: true }
-    },
-    settings: {},
-    storage: letti('hub')
-  })
-  const worker = await mountWorker({ default: (orca: any) => avvia(orca, f.dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
-  attivo = worker
+  const lanciati = conRighe(f, (casa) => [{ ...casa, agents: [] }])
+  const { worker, aperti } = await montaApri(aperta, f)
   await worker.request('regia.aggiorna')
+  const dopoIlGiro = lanciati.length
+  for (let i = 0; i < 3; i++) assert.deepEqual(await worker.request('regia.apri', { percorso: f.casa, terminale: null, server: 'hub' }), { aperto: false, motivo: 'Cannot find this tab in Orca.' })
+  assert.equal(lanciati.length, dopoIlGiro)
+  assert.deepEqual(aperti, [])
+})
 
-  // 1. Owned paired-server git worktree tries its own worktreeId first, then opens parent bot folder cleanly
-  const res = await worker.request('regia.apri', { percorso: wtPath, terminale: 'orca_session_id:41129b6a-9a92-414a-b72f-0b69d76e5eda', server: 'hub' })
-  assert.equal(res.aperto, true)
-  assert.equal(res.come, 'scheda')
-  assert.match(res.motivo ?? '', /Opened Quill in Orca/)
-  assert.deepEqual(openCalls, [wtId, botFolderId])
+test('a click on a silent server asks it once, then leaves it alone for a minute like the rounds do', async () => {
+  const f = dueComputer()
+  let ora = NOW
+  f.dip.adesso = () => ora
+  const lanciati = conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL, agents: [] }])
+  const { worker, aperti } = await montaApri(aperta, f)
+  const clic = { percorso: f.casa, terminale: null, server: 'hub' }
+  f.stato.muto = true
+  assert.equal((await worker.request('regia.apri', clic)).aperto, false)
+  // One deadline, not one per executable.
+  assert.equal(lanciati.length, 1)
+  assert.equal((await worker.request('regia.apri', clic)).aperto, false)
+  assert.equal(lanciati.length, 1)
+  f.stato.muto = false
+  ora += RIPROVA_SERVER_MS
+  assert.deepEqual(await worker.request('regia.apri', clic), { aperto: true, come: 'scheda' })
+  assert.equal(lanciati.length, 2)
+  assert.deepEqual(aperti, [CASA_QUILL])
+})
 
-  // 2. Negative control: unowned paired-server git worktree reports accurate limitation and NEVER opens local-dup
-  const resUnowned = await worker.request('regia.apri', { percorso: unownedPath, terminale: null, server: 'hub' })
-  assert.equal(resUnowned.aperto, false)
-  assert.match(resUnowned.motivo ?? '', /paired-server git worktree/)
-  assert.ok(!openCalls.includes('local-dup'))
+test('a git worktree of a server that Orca does not open opens its bot\'s home, else its parent only if that is one of the server\'s folders', async () => {
+  const f = dueComputer()
+  const radice = '/home/demo-server/orca/workspaces/'
+  const git = (nome: string, bot: string | null, padre: string) => ({ workspaceKind: 'git', worktreeId: `demo-repo::${radice}${nome}`, repo: 'orbit-api', displayName: nome, path: radice + nome, bot, status: 'working', workspaceLineage: { parentWorkspaceKey: padre }, agents: [] })
+  conRighe(f, (casa) => [
+    { ...casa, worktreeId: CASA_QUILL },
+    { workspaceKind: 'folder', worktreeId: 'folder:demo-notes', repo: 'field-notes', displayName: 'notes', path: '/home/demo-server/notes', bot: null, status: 'idle', agents: [] },
+    git('retry-budget', 'Quill', 'folder:demo-notes'),
+    git('lone', null, 'folder:demo-notes'),
+    git('stray', null, 'folder:demo-local-only')
+  ])
+  const { worker, aperti } = await montaApri(nonLaTrova, f, [{ id: 'folder:demo-local-only', kind: 'folder', name: 'local', path: '/Users/demo/local', hostId: 'local' }])
+  await worker.request('regia.aggiorna')
+  // Its bot's home comes first, even when the parent is another folder of the server.
+  const r1 = await worker.request('regia.apri', { percorso: radice + 'retry-budget', terminale: null, server: 'hub' })
+  assert.equal(r1.aperto, true)
+  assert.match(r1.motivo, /^Opened Quill in Orca/)
+  assert.deepEqual(aperti.splice(0), [`demo-repo::${radice}retry-budget`, CASA_QUILL])
+  // No bot: its parent, because it is a folder of that server.
+  const r2 = await worker.request('regia.apri', { percorso: radice + 'lone', terminale: null, server: 'hub' })
+  assert.equal(r2.aperto, true)
+  assert.deepEqual(aperti.splice(0), [`demo-repo::${radice}lone`, 'folder:demo-notes'])
+  // A parent that is not a folder of that server is never opened, even if this computer has it.
+  const r3 = await worker.request('regia.apri', { percorso: radice + 'stray', terminale: null, server: 'hub' })
+  assert.equal(r3.aperto, false)
+  assert.match(r3.motivo, /git worktree of the paired server “hub”/)
+  assert.deepEqual(aperti.splice(0), [`demo-repo::${radice}stray`])
+})
+
+test('only `selector_not_found` gets the paired-server explanation: any other error of Orca is said as it is', async () => {
+  const f = dueComputer()
+  const wt = '/home/demo-server/orca/workspaces/retry-budget'
+  conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL }, { workspaceKind: 'git', worktreeId: 'demo-repo::' + wt, repo: 'orbit-api', displayName: 'retry-budget', path: wt, bot: 'Quill', status: 'working', agents: [] }])
+  const { worker, aperti } = await montaApri(() => {
+    throw Object.assign(new Error('Orca has no window open'), { code: 'unavailable' })
+  }, f)
+  await worker.request('regia.aggiorna')
+  assert.deepEqual(await worker.request('regia.apri', { percorso: wt, terminale: null, server: 'hub' }), { aperto: false, motivo: 'Orca has no window open' })
+  assert.deepEqual(aperti, ['demo-repo::' + wt])
+})
+
+test('a path of a server that is gone never opens a folder of the server at this computer\'s home', async () => {
+  const f = dueComputer()
+  conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL }, { workspaceKind: 'folder', worktreeId: 'folder:demo-at-home', repo: 'home', displayName: 'home', path: HOME, bot: null, status: 'idle', agents: [] }])
+  const { worker, aperti } = await montaApri(aperta, f)
+  await worker.request('regia.aggiorna')
+  assert.deepEqual(await worker.request('regia.apri', { percorso: HOME + '/gone/away', terminale: null, server: 'hub' }), { aperto: false, motivo: 'Cannot find this tab in Orca.' })
+  assert.deepEqual(aperti, [])
+  // The folder itself still opens.
+  assert.deepEqual(await worker.request('regia.apri', { percorso: HOME, terminale: null, server: 'hub' }), { aperto: true, come: 'scheda' })
+})
+
+test('a click on a bot\'s agent: the bot\'s chat when it has a session, its home without one only when the agent has no terminal of its own', async () => {
+  const V = await import('../panel/viste.js')
+  const agente = { cartella: '/srv/demo/orbit-api', terminale: 'term_demo_quill', server: 'hub' }
+  const senza = { nome: 'Quill', sessione: null, casaPercorso: '/srv/demo/bots/quill', server: { via: 'hub' } }
+  const con = { ...senza, sessione: { stato: 'al lavoro', da: null, percorso: '/srv/demo/bots/quill', terminale: null } }
+  assert.deepEqual(V.versoAgente(agente, senza), { percorso: '/srv/demo/orbit-api', terminale: 'term_demo_quill', server: 'hub' })
+  assert.deepEqual(V.versoAgente({ ...agente, terminale: null }, senza), { percorso: '/srv/demo/bots/quill', terminale: null, server: 'hub' })
+  assert.deepEqual(V.versoAgente(agente, con), { percorso: '/srv/demo/bots/quill', terminale: null, server: 'hub' })
+  assert.deepEqual(V.versoAgente(agente, null), { percorso: '/srv/demo/orbit-api', terminale: 'term_demo_quill', server: 'hub' })
 })
 
 test('a server is asked by the name Orca gives, accents and spaces included; a name that is not one is never used', async () => {

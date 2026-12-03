@@ -7,9 +7,9 @@
 import { EDIZIONE } from './edizione.js'
 import { T } from './testi.js'
 
-let azApri, chatDi, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi
+let azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente
 export function usa(attrezzi) {
-  ;({ azApri, chatDi, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi } = attrezzi)
+  ;({ azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente } = attrezzi)
 }
 const ALTRO = EDIZIONE.contesto || {}
 
@@ -149,12 +149,12 @@ export function righeContesto(q, ora) {
 }
 export function contesto(q, ora) {
   const { con, senza } = righeContesto(q, ora)
-  const fotoBot = new Map(q.bot.map((b) => [b.nome.toLowerCase(), { ico: chiaveIcona(b), foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null, chat: chatDi(b) }]))
+  const fotoBot = new Map(q.bot.map((b) => [b.nome.toLowerCase(), { ico: chiaveIcona(b), foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null, diBot: b }]))
   const faccia = (a) => {
     const f = a.bot ? fotoBot.get(a.nome.toLowerCase()) : null
     return a.bot ? ritratto({ nome: a.nome, bot: true, ico: f ? f.ico : a.nome, foto: f ? f.foto : null, sua: f ? f.sua : null, emoji: f ? f.emoji : null }) : QUADRATO
   }
-  const bersaglioDi = (a) => (a.bot && fotoBot.get(a.nome.toLowerCase())?.chat) || { percorso: a.cartella, terminale: a.terminale, server: a.server }
+  const bersaglioDi = (a) => versoAgente(a, a.bot ? fotoBot.get(a.nome.toLowerCase())?.diBot : null)
   const dove = (a) => (a.bot ? T.bot.tag : a.progetto || T.ufficio.agent)
   const riga = ({ a, ctx, stato }) =>
     `<li><button type="button" class="fin k-${ctx.tono}${ctx.vecchio ? ' vecchio' : ''}${stato.fase ? ' in-ciclo' : ''}" data-k="fin:${e(a.chiave)}"${azApri(bersaglioDi(a))}${info(`${a.nome} · ${dove(a)}`, dettoCtx(a), stato.testo, ALTRO.misurato ? ALTRO.misurato(a, oraDi) : '', ctx.vecchio ? T.contesto.stoppedSince(oraDi(a.vecchio)) : '', a.bot ? T.contesto.clickChat : T.contesto.clickTerminal)}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span>${barraSoglie(ctx)}<b class="fin-p num">${ctx.numero}%</b><span class="fin-s taglia">${e(stato.testo)}${ctx.vecchio ? ` · ${T.fermo.notUpdated}` : ''}</span></button></li>`

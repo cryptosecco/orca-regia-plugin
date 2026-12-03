@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Paired servers:** a click on a server bot's chat or workspace opens it even when Orca's workspace list leaves that server out, and even right after the worker was resting: only that server's `worktree ps` is read, and a server that does not answer is left alone for a minute. A git worktree of a server, which Orca does not open yet, opens its bot's home instead. Thanks to sanastasiou (#14).
+
 ## 0.9.1 — 2026-11-30
 
 - The description of the plugin in the marketplace has been rewritten.

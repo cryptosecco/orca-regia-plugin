@@ -731,6 +731,28 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   return grezza
 }
 
+/**
+ * Per un clic: solo `worktree ps --environment <server>`, non un giro intero. Un server che non ha risposto da meno di un
+ * minuto non si richiede (null), come nei giri; uno che adesso non risponde diventa muto per un minuto.
+ */
+export async function leggiSchedeDi(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, server: string): Promise<any[] | null> {
+  if (mem.muti[server] !== undefined && dip.adesso() - mem.muti[server] < RIPROVA_SERVER_MS) return null
+  const tutti = eseguibiliCli(percorsoOrca, dip.casa, dip.posto)
+  let errore: unknown = null
+  for (const e of mem.buono && tutti.includes(mem.buono) ? [mem.buono] : tutti) {
+    try {
+      const r = await comando(dip, [e], 'schede', undefined, undefined, server)
+      return Array.isArray(r?.[CAMPO.schede]) ? r[CAMPO.schede] : []
+    } catch (x) {
+      errore = x
+      // Una risposta o una scadenza: un altro eseguibile non risponderebbe meglio, e il clic non aspetta una scadenza per ognuno.
+      if ((x as { rifiutato?: boolean })?.rifiutato !== undefined || fermatoDallaScadenza(x)) break
+    }
+  }
+  if (!(errore as { rifiutato?: boolean })?.rifiutato) mem.muti[server] = dip.adesso()
+  return null
+}
+
 /** Quanti comandi ha la rotazione, con questi bot e questi posti (questa macchina più i server): serve a spartirli tra i giri. */
 export const comandiARotazione = (bot: number, posti = 1): number => Math.max(1, bot * 3 - 1 + Math.max(1, posti))
 

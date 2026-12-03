@@ -13,10 +13,6 @@ export type AgenteScheda = {
 }
 
 export type Scheda = {
-  /** L'identificativo Orca di una cartella (`folder:<id>`) o di un worktree git (`<repo>::<path>`), quando `worktree ps` lo dà. */
-  id?: string
-  /** La cartella del bot genitore (`folder:<id>`), quando il worktree è un figlio creato da un bot. */
-  padre?: string
   progetto: string
   nome: string
   percorso: string

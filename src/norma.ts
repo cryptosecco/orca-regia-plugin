@@ -392,13 +392,7 @@ export const serverLetto = (scelta: string | null | undefined, via: string): boo
 export function normaSchede(worktrees: Grezzo[], casa = ''): Scheda[] {
   return (worktrees ?? []).map((w) => {
     const pr = w.linkedPR
-    const rawId = typeof w.worktreeId === 'string' && w.worktreeId.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(w.worktreeId) ? w.worktreeId : ''
-    const schedaId = /^folder:[A-Za-z0-9._:-]{1,128}$/.test(rawId) || /^[A-Za-z0-9._-]{1,128}::.+$/.test(rawId) ? rawId : ''
-    const rawPadre = typeof w.workspaceLineage?.parentWorkspaceKey === 'string' ? w.workspaceLineage.parentWorkspaceKey : ''
-    const padreId = /^folder:[A-Za-z0-9._:-]{1,128}$/.test(rawPadre) ? rawPadre : ''
     return {
-      ...(schedaId ? { id: schedaId } : {}),
-      ...(padreId ? { padre: padreId } : {}),
       progetto: String(w.repo ?? ''),
       nome: String(w.displayName ?? ''),
       // Il percorso di un server è di un altro computer: la casa di qui non lo accorcia, o un clic non lo ritroverebbe.
@@ -718,6 +712,33 @@ export function schedaPer<T extends { path: string }>(schede: T[], percorso: str
   return schede
     .filter((s) => percorso === s.path || (s.path.replace(/\/$/, '') !== casa && percorso.startsWith(s.path.replace(/\/$/, '') + '/')))
     .sort((x, y) => y.path.length - x.path.length)[0]
+}
+
+/** Una cartella di Orca (`folder:<id>`) e un worktree git (`<repo>::<percorso>`), come li dà `worktree ps` in `worktreeId`. */
+const ID_CARTELLA = /^folder:[A-Za-z0-9._:-]{1,128}$/
+const ID_WORKTREE = /^[A-Za-z0-9._-]{1,128}::[^\u0000-\u001f\u007f]{1,1000}$/
+
+/** Una riga di `worktree ps` che `workspace.open` sa aprire. Resta nel worker: il pannello non riceve né `id` né `padre`. */
+export type SchedaApribile = { id: string; path: string; cartella: boolean; progetto: string; nome: string; bot: string | null; padre: string | null }
+
+/** Le righe grezze di `worktree ps` (di un posto solo) con un id che Orca sa aprire; le altre si lasciano fuori. */
+export function schedeApribili(worktrees: Grezzo[]): SchedaApribile[] {
+  return (worktrees ?? []).flatMap((w) => {
+    const id = typeof w?.worktreeId === 'string' && (ID_CARTELLA.test(w.worktreeId) || ID_WORKTREE.test(w.worktreeId)) ? w.worktreeId : ''
+    if (!id || typeof w.path !== 'string' || !w.path) return []
+    const padre = w.workspaceLineage?.parentWorkspaceKey
+    return [{ id, path: w.path, cartella: id.startsWith('folder:'), progetto: String(w.repo ?? ''), nome: String(w.displayName ?? ''), bot: typeof w.bot === 'string' ? w.bot : null, padre: typeof padre === 'string' && ID_CARTELLA.test(padre) ? padre : null }]
+  })
+}
+
+/**
+ * La cartella da aprire al posto di un worktree che Orca non apre: la casa del suo bot, se è tra le cartelle di quel
+ * posto; altrimenti la cartella genitore, solo se è anche lei una di quelle cartelle. Altrimenti nessuna.
+ */
+export function cartellaDi(riga: SchedaApribile, righe: SchedaApribile[]): SchedaApribile | null {
+  const cartelle = righe.filter((r) => r.cartella && r.id !== riga.id)
+  const casa = riga.bot ? cartelle.find((r) => r.progetto === 'Bots' && (r.bot === riga.bot || r.nome === riga.bot)) : undefined
+  return casa ?? (riga.padre ? cartelle.find((r) => r.id === riga.padre) : undefined) ?? null
 }
 
 /** La casa di un bot dentro un percorso: `~/.orca/bots/<casa>`. */
