@@ -71,10 +71,8 @@ export type EsitoScelta =
   | { stato: 'errore'; motivo: string }
 
 export type OffertaBot = {
-  /** Nome del bot proposto dalla carta «Create bot» nella chat, se ricavato; vuoto se non nominato. */
+  /** Il nome del bot proposto, solo da `--name` o dal grassetto vicino a «propos…»; vuoto altrimenti. */
   nome: string
-  /** Vero se un bot con lo stesso nome esiste già su quello stesso computer/server. */
-  giaCreato?: boolean
 }
 
 export type Domanda = {
@@ -119,11 +117,10 @@ export type Bot = {
     titolo: string
     stato: string
     domanda: Domanda | null
-    /** La chat in cui vive l'item, quando Orca la dà (`chat.id` e `chat.title`). */
-    chatId?: string
+    /** Un item che parla di una carta «Create bot», che Orca mostra solo nella chat del bot. */
+    creaBot?: OffertaBot
+    /** Il titolo della chat dell'item, solo per una voce con `creaBot`: un indizio nell'avviso. */
     chatTitolo?: string
-    /** Un item in attesa di una carta «Create bot» resa solo nella chat del bot. */
-    creaBot?: OffertaBot | null
     consegne: { titolo: string; stato: string; inizio: number | null; fine: number | null; esito: string }[]
     ultimaAttivita: number | null
     /** Quando è nato l'item. L'ultima attività non dice l'età: un item ritoccato per riordinarlo sembrerebbe nuovo. */
@@ -265,11 +262,10 @@ export type VoceCoda = {
   oggi: boolean
   /** Il bot che ha questo item: è nella sua chat che si risponde. */
   bot: string
-  /** La chat esatta in cui vive l'item (`chat.id` e `chat.title`), se Orca li dà. */
-  chatId?: string
+  /** Un item che parla di una carta «Create bot», che Orca mostra solo nella chat del bot. */
+  creaBot?: OffertaBot
+  /** Il titolo della chat dell'item, solo per una voce con `creaBot`: un indizio nell'avviso. */
   chatTitolo?: string
-  /** Carta «Create bot» in attesa nella chat del bot (non visibile nei commenti dell'item). */
-  creaBot?: OffertaBot | null
   /** Il server abbinato di quel bot, e quindi dell'item. Senza: questo computer. */
   server?: ServerDiBot
 }

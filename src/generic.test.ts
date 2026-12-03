@@ -1924,101 +1924,89 @@ test('a context window needs both numbers, above zero: otherwise it is missing, 
   for (const [c, f] of [[undefined, undefined], [500, undefined], [undefined, 500], [0, 500], [500, 0], [-1, 500], ['500', 1000], [null, null], [500, 'x']]) assert.equal(con(c, f).contestoPct, null, JSON.stringify([c, f]))
 })
 
-test('bot-create-offer items surface a Create bot callout with direct chat target and auto-clear once created', async () => {
-  // 1. Positive: free-text needs_you Create bot offer extracts proposed name, chatId, chatTitolo, and renders callout
-  const itemOfferta = {
-    uid: 'item-cb-1',
-    number: 128,
-    title: 'Demo Service v2: Audit & Dedicated Bot',
-    status: 'needs_you',
-    chat: { id: '11111111-2222-4333-8444-555555555555', title: 'owner: Demo Service v2 — Audit' },
-    question: {
-      eventId: 'e2279',
-      text: '1. Dedicated Lead: Proposed **Quill-Lead** (Antigravity on remote-mac) via a **Create bot** card in this chat — please press **Create bot** to spin it up.'
-    },
-    links: [],
-    lastActivityAt: NOW - 10_000,
-    createdAt: NOW - 60_000
-  }
-  const baseCli = normaCli(
+/** Atlas on the paired server `hub`, with its home, and these items; `altri`: more bots. */
+function conItem(items: any[], altri: any[] = []) {
+  const server = { name: 'hub', on: 'hub' }
+  const parte = normaCli(
     {
-      bots: [{ id: 'bot-m', name: 'Atlas', agent: 'antigravity', server: { name: 'remote-mac', on: 'remote-mac' } }],
-      perBot: { 'bot-m': { item: { items: [itemOfferta] }, lavori: { workspaces: [] }, chat: { chats: [] } } },
-      schede: [{ worktreeId: 'folder:atlas-1', repo: 'Bots', displayName: 'Atlas', bot: 'Atlas', path: '/Users/demo/.orca/bots/atlas', _server: 'remote-mac', agents: [{ state: 'waiting' }] }],
+      bots: [{ id: 'bot-atlas', name: 'Atlas', agent: 'claude', server }, ...altri],
+      perBot: { 'bot-atlas': { item: { items }, lavori: { workspaces: [] }, chat: { chats: [] } } },
+      schede: [{ workspaceKind: 'folder', repo: 'Bots', displayName: 'Atlas', bot: 'Atlas', path: '/home/demo-server/.orca/bots/atlas', _server: 'hub', agents: [{ agentType: 'claude', state: 'waiting', address: 'term_demo_atlas' }] }],
       automazioni: [],
       posta: []
     },
     HOME
   )
-  const q1 = componi({ adesso: NOW, cli: { parte: baseCli, quando: NOW, errore: null }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: con({}) })
-  const v1 = q1.coda.voci[0]
-  assert.deepEqual(v1.creaBot, { nome: 'Quill-Lead' })
-  assert.equal(v1.chatId, '11111111-2222-4333-8444-555555555555')
-  assert.equal(v1.chatTitolo, 'owner: Demo Service v2 — Audit')
+  return componi({ adesso: NOW, cli: { parte, quando: NOW, errore: null }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: con({}) })
+}
+const itemDemo = (n: number, text: string, extra: Record<string, unknown> = {}) => ({ uid: `demo-cb-${n}`, number: n, title: `Demo item ${n}`, status: 'needs_you', chat: { id: `demo-chat-${n}`, title: `Demo chat ${n}` }, question: { eventId: `ev-cb-${n}`, text }, links: [], lastActivityAt: NOW - 10_000, createdAt: NOW - 60_000, ...extra })
+/** The `data-apri` targets of the buttons with that class, decoded. */
+const bersagli = (html: string, classe: string) => [...html.matchAll(new RegExp(`<button type="button" class="${classe}" data-apri="([^"]*)"`, 'g'))].map((m) => JSON.parse(m[1].replace(/&quot;/g, '"')))
 
+test('an item that mentions a Create bot card gets a callout whose button opens the bot in Orca like any item, and says so', async () => {
+  // A bot with the proposed name already exists: nothing claims it was created.
+  const q = conItem([itemDemo(1, 'Proposed **Quill** via a **Create bot** card in this chat: please press **Create bot**.')], [{ id: 'bot-quill', name: 'Quill', agent: 'claude', server: { name: 'hub', on: 'hub' } }])
+  const v = q.coda.voci.find((x: any) => x.uid.endsWith(':demo-cb-1'))
+  assert.deepEqual(v.creaBot, { nome: 'Quill' })
+  assert.equal(v.chatTitolo, 'Demo chat 1')
+  assert.ok(!('chatId' in v))
   const V = await import('../panel/viste.js')
-  const html1 = V.coda(q1, NOW)
-  assert.ok(html1.includes('class="crea-bot"'), html1)
-  assert.ok(html1.includes('Create bot card in chat'), html1)
-  assert.ok(html1.includes('Quill-Lead'), html1)
-  assert.ok(html1.includes('owner: Demo Service v2 — Audit'), html1)
-  assert.ok(html1.includes('orca_session_id:11111111-2222-4333-8444-555555555555'), html1)
-  assert.ok(html1.includes('/Users/demo/.orca/bots/atlas'), html1)
+  const html = V.coda(q, NOW, {})
+  assert.ok(html.includes('This item mentions a Create bot card for Quill. Orca shows that card only in Atlas&#39;s chat on hub, perhaps in “Demo chat 1”.'), html)
+  assert.ok(html.includes('Open Atlas in Orca ›'))
+  assert.ok(!/already|orca_session_id/i.test(html))
+  // The same target as the item's own link: the bot's home on its server, never a chat session.
+  const atlas = { percorso: '/home/demo-server/.orca/bots/atlas', terminale: null, server: 'hub' }
+  for (const classe of ['cb-apri', 'va collega']) {
+    const tutti = bersagli(html, classe)
+    assert.ok(tutti.length > 0, classe)
+    for (const b of tutti) assert.deepEqual(b, atlas)
+  }
+})
 
-  // 2. Auto-clear positive: when Quill-Lead exists on the SAME server -> giaCreato=true; on a DIFFERENT server -> NOT giaCreato
-  const cliAltroServer = normaCli(
-    {
-      bots: [
-        { id: 'bot-m', name: 'Atlas', agent: 'antigravity', server: { name: 'remote-mac', on: 'remote-mac' } },
-        { id: 'bot-e', name: 'Quill-Lead', agent: 'antigravity', server: { name: 'remote-linux', on: 'remote-linux' } }
-      ],
-      perBot: { 'bot-m': { item: { items: [itemOfferta] }, lavori: { workspaces: [] }, chat: { chats: [] } } },
-      schede: [],
-      automazioni: [],
-      posta: []
-    },
-    HOME
-  )
-  const qDiff = componi({ adesso: NOW, cli: { parte: cliAltroServer, quando: NOW, errore: null }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: con({}) })
-  assert.equal(qDiff.coda.voci[0].creaBot?.giaCreato, undefined)
+test('an item without a Create bot card is as before: no chat title, no callout, the usual label', async () => {
+  const q = conItem([itemDemo(2, 'Pick the cache size for the staging proxy.')])
+  const v = q.coda.voci.find((x: any) => x.uid.endsWith(':demo-cb-2'))
+  assert.ok(!('creaBot' in v) && !('chatTitolo' in v) && !('chatId' in v))
+  const html = (await import('../panel/viste.js')).coda(q, NOW, {})
+  assert.ok(!html.includes('crea-bot') && !html.includes('Demo chat 2'))
+  assert.ok(html.includes('answer in Atlas&#39;s chat ›'))
+  // And the demo's own items, none of which mentions a card.
+  assert.ok(quadro().coda.voci.every((x: any) => !('creaBot' in x) && !('chatTitolo' in x)))
+})
 
-  const cliStessoServer = normaCli(
-    {
-      bots: [
-        { id: 'bot-m', name: 'Atlas', agent: 'antigravity', server: { name: 'remote-mac', on: 'remote-mac' } },
-        { id: 'bot-e', name: 'Quill-Lead', agent: 'antigravity', server: { name: 'remote-mac', on: 'remote-mac' } }
-      ],
-      perBot: { 'bot-m': { item: { items: [itemOfferta] }, lavori: { workspaces: [] }, chat: { chats: [] } } },
-      schede: [],
-      automazioni: [],
-      posta: []
-    },
-    HOME
-  )
-  const qSame = componi({ adesso: NOW, cli: { parte: cliStessoServer, quando: NOW, errore: null }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: con({}) })
-  assert.deepEqual(qSame.coda.voci[0].creaBot, { nome: 'Quill-Lead', giaCreato: true })
-  const htmlSame = V.coda(qSame, NOW)
-  assert.ok(htmlSame.includes('class="crea-bot creato"') && htmlSame.includes('Bot already created'), htmlSame)
+test('the callout of a bot whose home is not known says it goes to the bot\'s card, and does', async () => {
+  const q = conItem([itemDemo(3, 'Proposed **Quill** via a **Create bot** card in this chat.')])
+  // No session and no known home (`casaPercorso`, from #14, would also count as one).
+  for (const b of q.bot as any[]) {
+    b.sessione = null
+    delete b.casaPercorso
+  }
+  const html = (await import('../panel/viste.js')).coda(q, NOW, {})
+  assert.ok(html.includes('class="crea-bot"'))
+  assert.ok(html.includes('<button type="button" class="cb-apri" data-vai="bot:Atlas"'), html)
+  assert.ok(html.includes('go to Atlas&#39;s card ›') && !html.includes('Open Atlas in Orca'))
+})
 
-  // 3. Structured botCreateOffer payload also works directly
-  assert.deepEqual(offertaCreaBot({ status: 'needs_you', botCreateOffer: { proposal: { name: 'QA-Lead' } } }, null), { nome: 'QA-Lead' })
+test('a server bot that shares its name with one here is still never named as its own proposed bot', () => {
+  const server = { name: 'hub', on: 'hub' }
+  const parte = normaCli({ bots: [{ id: 'bot-atlas-here', name: 'Atlas', agent: 'claude' }, { id: 'bot-atlas', name: 'Atlas', agent: 'claude', server }], perBot: { 'bot-atlas': { item: { items: [itemDemo(4, 'I proposed **Atlas** hands releases to a new bot via a Create bot card.')] }, lavori: { workspaces: [] }, chat: { chats: [] } } }, schede: [], automazioni: [], posta: [] }, HOME)
+  const suo = parte.bot.find((b: any) => b.id === 'bot-atlas')!
+  assert.notEqual(suo.nome, 'Atlas')
+  assert.deepEqual(suo.item[0].creaBot, { nome: '' })
+})
 
-  // 4. Negative controls: non-needs_you status and multi-option questions must NEVER false-positive
-  assert.equal(offertaCreaBot({ ...itemOfferta, status: 'in_progress' }, null), null)
-  assert.equal(offertaCreaBot({ ...itemOfferta, status: 'done' }, null), null)
-  assert.equal(
-    offertaCreaBot(
-      {
-        status: 'needs_you',
-        question: { text: 'Create a dedicated lead via Create bot card?' }
-      },
-      {
-        evento: 'e1',
-        contesto: '',
-        chiede: 'Assign or create?',
-        domande: [{ chiede: 'Assign or create?', opzioni: [{ etichetta: 'Assign', dettaglio: '' }, { etichetta: 'Create bot', dettaglio: '' }], consigliata: 0, multi: false }]
-      }
-    ),
-    null
-  )
+test('the proposed bot is named only from --name or from the bold text near "propos…", and never as the item\'s own bot', () => {
+  const nome = (text: string, suo = 'Atlas', extra: Record<string, unknown> = {}) => offertaCreaBot({ status: 'needs_you', question: { text }, ...extra }, null, suo)?.nome ?? null
+  assert.equal(nome('Run `orca-ide bot create --offer --name Quill-Lead` and press Create bot in the chat.'), 'Quill-Lead')
+  assert.equal(nome('Proposed **Quill-Lead** via a **Create bot** card in this chat.'), 'Quill-Lead')
+  assert.equal(nome('I proposed **Atlas** hands releases to a new bot via a Create bot card.'), '')
+  assert.equal(nome('I proposed Atlas hands releases to a new bot, Quill, via a Create bot card.'), '')
+  for (const t of ['Press Create bot in the chat to accept the proposal.', 'A Create bot card in an offer to spin it up.', 'Proposed via a **Create bot** card in this chat.']) assert.equal(nome(t), '', t)
+  // Not a card: no mention, an item that does not wait on you, a question with its own options.
+  assert.equal(nome('Pick the cache size.'), null)
+  assert.equal(nome('Proposed **Quill** via a Create bot card.', 'Atlas', { status: 'in_progress' }), null)
+  assert.equal(offertaCreaBot({ status: 'needs_you', question: { text: 'Create bot card, or assign?' } }, { evento: 'e1', contesto: '', chiede: 'Assign or create?', domande: [{ chiede: 'Assign or create?', opzioni: [{ etichetta: 'Assign', dettaglio: '' }, { etichetta: 'Create bot', dettaglio: '' }], consigliata: 0, multi: false }] }), null)
+  // Orca does not send a structured offer: such a field alone is nothing.
+  assert.equal(offertaCreaBot({ status: 'needs_you', botCreateOffer: { proposal: { name: 'Quill' } } }, null), null)
 })

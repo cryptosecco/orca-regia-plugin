@@ -242,53 +242,28 @@ export function normaDomanda(q: Grezzo, casa = ''): import('./protocol').Domanda
 }
 
 const NOME_BOT_OFFERTA = /^[A-Za-z][A-Za-z0-9._-]{1,47}$/
-const ID_CHAT_VALIDO = /^[A-Za-z0-9_.:-]{1,100}$/
-const PAROLE_NON_BOT = new Set([
-  'create', 'bot', 'card', 'chat', 'orca', 'antigravity', 'claude', 'codex', 'gemini',
-  'this', 'that', 'the', 'new', 'for', 'via', 'with', 'from', 'your', 'owner', 'lead'
-])
-const NOME_BOT_DA_TESTO: RegExp[] = [
-  /(?:propos(?:ed|ing)|suggests?\s+a\s+new\s+bot[,\s]+|create\s+bot\s+for|new\s+bot\s+named?)\s+([A-Za-z][A-Za-z0-9._-]{1,47})/i,
-  /\bon\s+the\s+([A-Za-z][A-Za-z0-9._-]{1,47})\s+card\b/i,
-  /--name\s+["']?([A-Za-z][A-Za-z0-9._-]{1,47})["']?/i
-]
-
-function pulisciNomeBot(x: unknown): string {
-  const s = String(x ?? '').trim()
-  return NOME_BOT_OFFERTA.test(s) && !PAROLE_NON_BOT.has(s.toLowerCase()) ? s : ''
-}
+/** Il nome del bot proposto: solo da `--name <nome>` o dal grassetto subito dopo «propos…». */
+const NOME_DA_OPZIONE = /--name[\s=]+["']?([A-Za-z][A-Za-z0-9._-]{1,47})\b/
+const NOME_IN_GRASSETTO = /\bpropos\w*[^*\n]{0,40}\*\*([^*\n]{1,48})\*\*/i
 
 /**
- * Riconosce un item `needs_you` che aspetta una carta «Create bot» (`bot-create-offer`): Orca la disegna solo
- * nella chat del bot e mai nella vista dell'item, quindi Regia la mette in evidenza con un clic diretto alla chat.
- * Ignora item chiusi/in corso e domande con opzioni rapide già pronte (niente falsi positivi).
+ * Un item `needs_you` che parla di una carta «Create bot»: Orca la disegna solo nel transcript della chat del bot, mai
+ * nella coda. Il nome proposto viene solo da `--name` o dal grassetto vicino a «propos…», e mai è il bot stesso
+ * dell'item (`suoBot`); altrimenti non c'è nome. Una domanda con le sue opzioni non è una carta.
  */
-export function offertaCreaBot(item: Grezzo, domanda: Domanda | null): OffertaBot | null {
+export function offertaCreaBot(item: Grezzo, domanda: Domanda | null, suoBot = ''): OffertaBot | null {
   if (!item || String(item.status ?? '') !== 'needs_you') return null
-  const strutturata =
-    item.botCreateOffer?.proposal ??
-    item.botCreateOffer ??
-    item.question?.botCreateOffer?.proposal ??
-    item.question?.botCreateOffer ??
-    null
-  if (strutturata && typeof strutturata === 'object') {
-    return { nome: pulisciNomeBot(strutturata.name) }
-  }
   if (domanda?.domande.some((d) => d.opzioni.length > 0)) return null
   const testo = [item.question?.text, item.question?.gist, item.question?.ask?.context, domanda?.contesto]
     .filter((x): x is string => typeof x === 'string' && x.length > 0)
     .join('\n')
-  if (!testo) return null
   const piano = testo.replace(/[*`]/g, '')
   const segnaleForte = /\bbot-create-offer\b|\borca(?:-ide)?\s+bot\s+create\s+--offer\b/i.test(piano)
   const segnaleCarta = /\bcreate\s+bot\b/i.test(piano) && /\b(?:card|chat|press|click|accept|propos\w*|offer\w*|suggest\w*|spin\s+it\s+up)\b/i.test(piano)
   if (!segnaleForte && !segnaleCarta) return null
-  for (const re of NOME_BOT_DA_TESTO) {
-    const m = re.exec(piano)
-    const nome = pulisciNomeBot(m?.[1])
-    if (nome) return { nome }
-  }
-  return { nome: '' }
+  // Il grassetto si cerca nel testo con gli asterischi: è quel segno che dice qual è il nome.
+  const nome = String(NOME_DA_OPZIONE.exec(testo.replace(/`/g, ''))?.[1] ?? NOME_IN_GRASSETTO.exec(testo)?.[1] ?? '').trim()
+  return { nome: NOME_BOT_OFFERTA.test(nome) && nome.toLowerCase() !== suoBot.toLowerCase() ? nome : '' }
 }
 
 const STATI: Record<string, string> = {
@@ -580,10 +555,9 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     for (const c of chat) chatDi.set(String(c.id), nome)
     const item = (dati.item?.items ?? []).map((i: Grezzo) => {
       const domanda = normaDomanda(i.question, casa)
-      const rawChatId = typeof i.chat?.id === 'string' ? i.chat.id.trim() : ''
-      const chatId = ID_CHAT_VALIDO.test(rawChatId) ? rawChatId : ''
-      const chatTitolo = corto(i.chat?.title, 120, casa)
-      const creaBot = offertaCreaBot(i, domanda)
+      const creaBot = offertaCreaBot(i, domanda, String(b.name ?? ''))
+      // Il titolo della chat serve solo da indizio nell'avviso «Create bot»: le altre voci non lo portano.
+      const chatTitolo = creaBot ? corto(i.chat?.title, 120, casa) : ''
       const consegne = (i.links ?? []).map((l: Grezzo) => {
         if (l.ref) consegnaDi.set(String(l.ref), { bot: nome, titolo: String(l.title ?? '') })
         return {
@@ -600,9 +574,8 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
         titolo: corto(i.title, 140, casa),
         stato: String(i.status ?? ''),
         domanda,
-        ...(chatId ? { chatId } : {}),
-        ...(chatTitolo ? { chatTitolo } : {}),
         ...(creaBot ? { creaBot } : {}),
+        ...(chatTitolo ? { chatTitolo } : {}),
         consegne,
         ultimaAttivita: ms(i.lastActivityAt),
         nato: ms(i.createdAt)
@@ -1186,20 +1159,6 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
     .map(({ b, i }) => {
       const t = leggiTitolo(i.titolo, adesso, o)
       const oggi = t.priorita === 0 || (t.scadenza !== null && t.scadenza <= stasera)
-      const creaBot = i.creaBot
-        ? {
-            ...i.creaBot,
-            ...(i.creaBot.nome &&
-            bot.some(
-              (x) =>
-                !x.soloMotore &&
-                x.nome.toLowerCase() === i.creaBot!.nome.toLowerCase() &&
-                (x.server?.via ?? '') === (b.server?.via ?? '')
-            )
-              ? { giaCreato: true }
-              : {})
-          }
-        : undefined
       return {
         // Due bot possono avere un item con lo stesso uid: con tutti in coda la chiave porta anche il bot.
         uid: diTutti ? `${b.id}:${i.uid}` : i.uid,
@@ -1207,9 +1166,8 @@ export function componiCoda(bot: Bot[], progetti: Progetto[], o: Opzioni = opzio
         titolo: i.titolo,
         stato: i.stato,
         domanda: i.domanda,
-        ...(i.chatId ? { chatId: i.chatId } : {}),
+        ...(i.creaBot ? { creaBot: i.creaBot } : {}),
         ...(i.chatTitolo ? { chatTitolo: i.chatTitolo } : {}),
-        ...(creaBot ? { creaBot } : {}),
         da: i.ultimaAttivita,
         chi: chiLavora(i, progetti, t.progetto),
         priorita: (oggi ? 0 : t.priorita) as TitoloLetto['priorita'],

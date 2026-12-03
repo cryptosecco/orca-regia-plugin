@@ -1058,6 +1058,19 @@ function esitoScelta(esito, opzione, bot, chi) {
 }
 
 /**
+ * L'avviso di una voce che parla di una carta «Create bot»: Orca mostra quella carta solo nella chat del bot, non
+ * nella coda. Il titolo della chat è solo un indizio; il tasto fa quello che fa ogni altra voce (apre il bot in Orca,
+ * o la sua scheda) e dice proprio quello.
+ */
+function avvisoCreaBot(v, dove, verso) {
+  const o = v && v.creaBot
+  if (!o) return ''
+  const bot = v.bot || T.coda.theBot
+  const tasto = verso.inOrca ? T.coda.openBotInOrca(bot) : T.coda.goCard(bot)
+  return `<div class="crea-bot" role="note" aria-label="${e(T.coda.createBotBadge)}"><div class="cb-testa"><span class="cb-badge">${e(T.coda.createBotBadge)}</span>${o.nome ? `<b class="cb-nome">${e(o.nome)}</b>` : ''}${v.server?.nome ? `<span class="cb-dove">${e(v.server.nome)}</span>` : ''}</div><p class="cb-testo">${e(T.coda.createBotBody(o.nome, bot, v.server?.nome || '', v.chatTitolo || ''))}</p><button type="button" class="cb-apri"${verso.azione} data-k="crea-bot:${dove}:${e(v.uid)}">${e(tasto)} ›</button></div>`
+}
+
+/**
  * Le domande aperte di una voce: per ogni domanda (`--ask`) il suo testo e un tasto per opzione, con la
  * consigliata in evidenza; più domande, un gruppo per domanda. Con un bot nel menu «Send choices to» (`bot`)
  * un clic gli manda la scelta (regia.js, `regia.scelta` nel worker); senza, il clic non manda niente:
@@ -1068,23 +1081,6 @@ function esitoScelta(esito, opzione, bot, chi) {
  * mostra solo quando una domanda non c'è. `dove` distingue i tasti della stessa voce in «Decide now» e
  * nella sua corsia; `esiti` sono le scelte con un esito, per `chiaveScelta`.
  */
-/**
- * Carta d'avviso per un item che aspetta una carta «Create bot» (`bot-create-offer`): Orca mostra quel tasto solo
- * dentro la chat del bot, mai nella coda. Qui si indica nome proposto, server e titolo esatto della chat con un
- * tasto diretto per aprirla; se il bot esiste già su quel server, lo segnala.
- */
-function avvisoCreaBot(v, dove, verso) {
-  const o = v && v.creaBot
-  if (!o) return ''
-  const bot = v.bot || T.coda.theBot
-  const fatto = Boolean(o.giaCreato)
-  const badge = fatto ? T.coda.createBotDoneBadge : T.coda.createBotBadge
-  const corpo = fatto ? T.coda.createBotDoneBody(o.nome || T.coda.bot, bot) : T.coda.createBotBody(o.nome, bot, v.server?.nome || '')
-  const tasto = fatto ? T.coda.openBotCreatedChat(bot) : T.coda.openCreateBotChat(bot, o.nome)
-  const thread = v.chatTitolo ? `<span class="cb-chat taglia" title="${e(v.chatTitolo)}">${e(T.coda.createBotChatLabel(v.chatTitolo))}</span>` : ''
-  return `<div class="crea-bot${fatto ? ' creato' : ''}" role="region" aria-label="${e(badge)}"><div class="cb-testa"><span class="cb-badge">${e(badge)}</span>${o.nome ? `<b class="cb-nome">${e(o.nome)}</b>` : ''}${v.server?.nome ? `<span class="cb-dove">${e(v.server.nome)}</span>` : ''}</div><p class="cb-testo">${e(corpo)}</p>${thread}<button type="button" class="cb-apri"${verso.azione} data-k="crea-bot:${dove}:${e(v.uid)}">${e(tasto)}</button></div>`
-}
-
 function domanda(v, dove, esiti, bot, verso) {
   const d = v.domanda
   const quesiti = quesitiDi(v)
@@ -1125,16 +1121,11 @@ function menuScelte(q) {
   return `<div class="invio-scelte"><label class="scegli" title="${e(T.coda.menuHint)}"><span class="suono">${T.coda.sendChoicesTo}</span><select data-bot-scelte data-k="bot-scelte"${scelto ? ' class="scelto"' : ''}><option value=""${scelto ? '' : ' selected'}>${T.coda.sendChoicesTo}: ${T.coda.nobody}</option>${bots.map((b) => `<option value="${e(b.id)}"${b.id.toLowerCase() === scelto ? ' selected' : ''}>${T.coda.sendChoicesTo}: ${e(b.nome)}${b.server && !b.nome.endsWith(`(${b.server.nome})`) ? ` (${e(b.server.nome)})` : ''}</option>`).join('')}</select></label></div>`
 }
 
-/** Dove si risponde a una voce: la chat esatta dell'item (`orca_session_id:<chatId>` se nota, con ripiego sulla casa del bot). */
+/** Dove si risponde a una voce: la chat del bot che ce l'ha. Se Orca non la trova (o non si sa dov'è), la sua scheda nella Panoramica. */
 const versoChat = (q, v) => {
   const nome = (v && v.bot) || q.coda.bot
-  const base = chatDi(q.bot.find((b) => b.nome === nome && (!v || (b.server?.via ?? '') === (v.server?.via ?? ''))))
-  const srv = base?.server || v?.server?.via || ''
-  const chat = v && v.chatId
-    ? { percorso: base?.percorso || null, terminale: `orca_session_id:${v.chatId}`, ...(srv ? { server: srv } : {}) }
-    : base
-  const dice = chat ? (v && v.chatTitolo ? `${T.coda.answerIn(nome)} — ${v.chatTitolo}` : T.coda.answerIn(nome)) : T.coda.goCard(nome)
-  return { azione: azApri(chat, 'bot:' + nome), dice }
+  const chat = chatDi(q.bot.find((b) => b.nome === nome && (!v || (b.server?.via ?? '') === (v.server?.via ?? ''))))
+  return { azione: azApri(chat, 'bot:' + nome), dice: chat ? T.coda.answerIn(nome) : T.coda.goCard(nome), inOrca: Boolean(chat) }
 }
 
 /**
