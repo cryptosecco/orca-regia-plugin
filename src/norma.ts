@@ -244,7 +244,11 @@ export function normaDomanda(q: Grezzo, casa = ''): import('./protocol').Domanda
 const NOME_BOT_OFFERTA = /^[A-Za-z][A-Za-z0-9._-]{1,47}$/
 /** Il nome del bot proposto: solo da `--name <nome>` o dal grassetto subito dopo «propos…». */
 const NOME_DA_OPZIONE = /--name[\s=]+["']?([A-Za-z][A-Za-z0-9._-]{1,47})\b/
-const NOME_IN_GRASSETTO = /\bpropos\w*[^*\n]{0,40}\*\*([^*\n]{1,48})\*\*/i
+// Tra «propos…» e il grassetto solo parole di riempimento («a new bot», «called»): i bot scrivono «open **Edit**
+// on the card» accanto all'offerta, e un grassetto qualsiasi lì vicino non è un nome. Nemmeno una di quelle parole in
+// grassetto («a **new** bot») lo è.
+const RIEMPITIVO = '(?:a|an|the|new|bot|named|called)'
+const NOME_IN_GRASSETTO = new RegExp(String.raw`\bpropos\w*[\s,:–—-]+(?:${RIEMPITIVO}[\s,:–—-]+){0,4}\*\*(?!${RIEMPITIVO}\*\*)([^*\n]{1,48})\*\*`, 'i')
 
 /**
  * Un item `needs_you` che parla di una carta «Create bot»: Orca la disegna solo nel transcript della chat del bot, mai

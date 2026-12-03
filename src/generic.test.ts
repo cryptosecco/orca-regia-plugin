@@ -2003,6 +2003,12 @@ test('the proposed bot is named only from --name or from the bold text near "pro
   assert.equal(nome('I proposed **Atlas** hands releases to a new bot via a Create bot card.'), '')
   assert.equal(nome('I proposed Atlas hands releases to a new bot, Quill, via a Create bot card.'), '')
   for (const t of ['Press Create bot in the chat to accept the proposal.', 'A Create bot card in an offer to spin it up.', 'Proposed via a **Create bot** card in this chat.']) assert.equal(nome(t), '', t)
+  // Only filler words («a new bot», «called») may sit between «propos…» and the bold name.
+  for (const t of ['I proposed a new bot, **Quill**: press Create bot on the card.', 'Proposing a bot called **Quill**; press Create bot.', 'Proposal: **Quill**. Press Create bot on the card.']) assert.equal(nome(t), 'Quill', t)
+  // Bold text that merely follows «propos…» is not a name: bots write «open **Edit** on the card» next to the offer.
+  for (const t of ['I proposed a new bot; open **Edit** on the card, then press Create bot.', 'Proposal posted in **Home**: press Create bot on the card.', 'Proposed agent **Antigravity** for the new bot; press Create bot on the card.', 'I proposed a **new** bot; press Create bot on the card.']) assert.equal(nome(t), '', t)
+  // A real offer message from a bot's chat: no «propos…», no --name, so no name.
+  assert.equal(nome('The PC-Orchestrator card is up. Nothing gets created until you press **Create bot**.\n\nBefore you create it, open **Edit** on the card and set:\n- **Agent:** Antigravity\n- **Model:** Gemini 4 Neon'), '')
   // Not a card: no mention, an item that does not wait on you, a question with its own options.
   assert.equal(nome('Pick the cache size.'), null)
   assert.equal(nome('Proposed **Quill** via a Create bot card.', 'Atlas', { status: 'in_progress' }), null)
