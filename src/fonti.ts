@@ -894,6 +894,8 @@ export function tipoImmagine(nome: string, b: Uint8Array): { mime: string; inter
  * foto ricaricata in Orca si rilegge sempre, anche se il file avesse la stessa misura e la stessa data.
  * `prima` è la foto letta al giro prima: se né l'id né il file sono cambiati non viene riletta.
  */
+const stessoPercorso = (a: string, b: string): boolean => a.replace(/\\/g, '/') === b.replace(/\\/g, '/')
+
 export async function leggiPfp(dip: Dipendenze, radiceVera: string, casa: string, chiave = '', prima: FotoSua | null = null): Promise<FotoSua | null> {
   if (!NOME_CASA.test(casa)) return null
   for (const nome of NOMI_PFP) {
@@ -901,7 +903,7 @@ export async function leggiPfp(dip: Dipendenze, radiceVera: string, casa: string
       const percorso = `${radiceVera}/${casa}/${nome}`
       const s = await dip.stato(percorso)
       if (!s.file || s.byte < 1 || s.byte > MASSIMO_PFP) continue
-      if ((await dip.vero(percorso)) !== percorso) continue
+      if (!stessoPercorso(await dip.vero(percorso), percorso)) continue
       const impronta = `${chiave ? chiave + ':' : ''}${nome}:${s.byte}:${s.modificato}`
       if (prima?.impronta === impronta) return prima
       const byte = await dip.leggiByte(percorso, MASSIMO_PFP)
@@ -1116,7 +1118,7 @@ export async function leggiRegistro(dip: Dipendenze, nome: string, cartella = SA
     const percorso = `${radice}/${nome}`
     const s = await dip.stato(percorso)
     if (!s.file || s.byte > MASSIMO_REGISTRO) return null
-    if ((await dip.vero(percorso)) !== percorso) return null
+    if (!stessoPercorso(await dip.vero(percorso), percorso)) return null
     return new TextDecoder().decode(await dip.leggiByte(percorso, MASSIMO_REGISTRO))
   } catch {
     return null
