@@ -97,3 +97,99 @@ export type Edizione = {
   /** A register of sent queue choices shared with other processes that send them (see `RegistroScelte` in fonti.ts). */
   registro?: (casa: string) => import('./fonti').RegistroScelte
 }
+
+// ---------- Revisione e Run / 工单 ----------
+// Le impostazioni della revisione e dei Run stanno in un blocco a parte: `Impostazioni` resta quella di
+// sempre, così chi aggiorna non cambia il significato di niente di quello che già c'era.
+
+export type IntervalloScansione = 'off' | '15m' | '30m' | '1h' | '6h'
+export const INTERVALLI_SCANSIONE: readonly IntervalloScansione[] = ['off', '15m', '30m', '1h', '6h']
+
+export type ImpostazioniRevisione = {
+  /** Ogni quanto la scansione della coda gira da sola. `off`: solo a mano. */
+  scansione: IntervalloScansione
+  notificaBloccati: boolean
+  notificaScaduti: boolean
+  notificaFalliti: boolean
+  /** Avvisa quando una conversazione entra in revisione. */
+  notificaRevisione: boolean
+  /** Mostra la sezione «Done» e la storia dei Run / 工单. */
+  mostraCompletati: boolean
+  /** Mostra l'anteprima dell'ultima risposta sulle card della revisione. */
+  mostraUltimaRisposta: boolean
+  includiBot: boolean
+  includiServer: boolean
+  /** Al primo avvio archivia in silenzio la storia come già completata. */
+  seminaStorico: boolean
+  cartelleNascoste: string[]
+}
+
+export const REVISIONE_NEUTRE: ImpostazioniRevisione = {
+  scansione: 'off',
+  notificaBloccati: true,
+  notificaScaduti: true,
+  notificaFalliti: true,
+  notificaRevisione: true,
+  mostraCompletati: false,
+  mostraUltimaRisposta: true,
+  includiBot: true,
+  includiServer: true,
+  seminaStorico: true,
+  cartelleNascoste: []
+}
+
+/** Le chiavi del manifest che riguardano revisione e Run. */
+export const CHIAVI_REVISIONE = [
+  'queueScanEvery',
+  'notifyOnBlocked',
+  'notifyOnOverdue',
+  'notifyOnFailed',
+  'notifyOnReviewReady',
+  'showCompleted',
+  'showLastReply',
+  'includeBots',
+  'includeRemoteHosts',
+  'seedExistingDoneOnFirstRun',
+  'hiddenWorkspaces'
+] as const
+
+/** Dalle impostazioni grezze a quelle di revisione: valori mancanti o strani prendono il default. */
+export function impostazioniRevisioneDa(s: Record<string, unknown> | null | undefined): ImpostazioniRevisione {
+  const g = s ?? {}
+  const intervallo = typeof g.queueScanEvery === 'string' && (INTERVALLI_SCANSIONE as readonly string[]).includes(g.queueScanEvery) ? (g.queueScanEvery as IntervalloScansione) : REVISIONE_NEUTRE.scansione
+  const booleano = (v: unknown, predefinito: boolean): boolean => (typeof v === 'boolean' ? v : predefinito)
+  return {
+    scansione: intervallo,
+    notificaBloccati: booleano(g.notifyOnBlocked, true),
+    notificaScaduti: booleano(g.notifyOnOverdue, true),
+    notificaFalliti: booleano(g.notifyOnFailed, true),
+    notificaRevisione: booleano(g.notifyOnReviewReady, true),
+    mostraCompletati: booleano(g.showCompleted, false),
+    mostraUltimaRisposta: booleano(g.showLastReply, true),
+    includiBot: booleano(g.includeBots, true),
+    includiServer: booleano(g.includeRemoteHosts, true),
+    seminaStorico: booleano(g.seedExistingDoneOnFirstRun, true),
+    cartelleNascoste: parseCartelle(g.hiddenWorkspaces)
+  }
+}
+
+function parseCartelle(raw: unknown): string[] {
+  if (typeof raw !== 'string') return []
+  return [...new Set(raw.split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean))].slice(0, 40)
+}
+
+/** Millisecondi tra una scansione e l'altra; 0 per `off`. */
+export function intervalloScansioneMs(intervallo: IntervalloScansione): number {
+  switch (intervallo) {
+    case '15m':
+      return 15 * 60_000
+    case '30m':
+      return 30 * 60_000
+    case '1h':
+      return 60 * 60_000
+    case '6h':
+      return 6 * 60 * 60_000
+    default:
+      return 0
+  }
+}

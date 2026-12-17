@@ -1,8 +1,10 @@
 # Regia
 
-A control room for your [Orca](https://github.com/stablyai/orca) bots, in a panel of the right sidebar. It answers four questions without opening a chat: what is waiting on you, what is in the queue, who is working on what, and how work flows between bots, workers and pull requests.
+A control room for your [Orca](https://github.com/stablyai/orca) bots, in a panel of the right sidebar. It answers what is waiting on you, what is in the queue, who is working on what, how work flows between bots, workers and pull requests, which conversations wait for your review, and which orchestration Runs and tickets need a decision.
 
-It only shows, with one exception you turn on yourself: if you pick a bot, or "the bot that asked", in the Queue's **Send choices to** menu, a click on an option of a question sends your choice to that bot (with "the bot that asked", the one whose item it is), once. With nobody picked (the default) it sends nothing, ever. It never writes to an agent or a terminal, never answers an item by itself, and never presses a permission for you. Any other click takes Orca to a chat, a terminal or a workspace.
+This repository (`rengaryang/orca-regia-plugin`) is an MIT fork of [cryptosecco/orca-regia-plugin](https://github.com/cryptosecco/orca-regia-plugin) 0.9.5. Version 0.10.0 integrates the core capabilities of [rengaryang/orca-review-board](https://github.com/rengaryang/orca-review-board) v0.2.6 (MIT, same owner): a three-state Review board, the Run / ticket view, queue scanning with deduplicated notifications, and Doctor self-checks. Original MIT licensing and NOTICE are retained.
+
+It is read-only by default. It sends only on explicit clicks: a queue choice when you enable **Send choices to** (with nobody picked, a click only copies the answer and opens the chat), a Review quick reply (`agent send`), a Run message reply (`orchestration reply`), or asking a Run's Router to reassess. It never answers an item by itself and never presses a permission for you. Other clicks take Orca to a chat, a terminal or a workspace.
 
 ![The Overview: you at the top, the bot that holds the queue, the other bots, the agents they started and the pull requests](assets/overview-dark.webp)
 
@@ -17,6 +19,8 @@ The pictures on this page are mock-ups: the panel itself, on invented bots and p
 | **Flows** | The same diagram, and the recent messages between bots, coordinators and workers: subject and first line. |
 | **Office** | A map seen from above: one room per project, one avatar per bot and agent. A bot is one avatar however many chats it has, showing its most active one; the workers it started are agents of their own. Who is working sits at a desk, who waits on you has a question mark, who does both types with a question mark, the others rest on the couch. A click on an avatar opens its card, with the button for its chat or terminal. The list of before is one click away ("list"). |
 | **Context** | Only with a state file that carries it (see "The optional state file"): bots and agents together, fullest context window first, with marks at 60% and 80%. Those the file has no number for are listed at the bottom with a dash. |
+| **Review** | Conversations waiting on your review, in progress, and completed (hidden by default). A finished turn stays in Waiting on my review until you confirm, reopen or reply; viewing or expanding never clears it. Bot chats complete on their own unless they need a decision, and delegated subtasks report to their Bot/coordinator instead of cluttering your queue. Filter by host and workspace; cards show agent, title, workspace, last reply preview and time, with details, reply, open, confirm and reopen actions. |
+| **Runs** | Orchestration Runs and tickets: blocked, failed, overdue review dates (`复查：YYYY-MM-DD`), unanswered question/escalation messages, and Runs without a Router. Clickable badges filter pending/Run/blocked/failed/overdue/completed/active views; search by title/spec/result/message; filter by host, workspace, project, agent and status; group by Run, project, workspace or agent. Details page through `worker-read` execution history. Historical and lost items (no live worker, execution window ended for more than 60 minutes) are archived automatically; "Clean history" persists a dismissal. |
 
 Above every view, a scoreboard counts the agents working now, then by provider (only providers with someone at work), and those waiting on you or failing. Hovering or pressing a number lists exactly those agents, and from there one click goes to the agent or to the Office already filtered. Providers are shown by the mark of the CLI the agent runs where the vendor's rules allow it (the `>_` of Codex, the mark of Grok CLI), and by a plain shape with the provider's name written next to it otherwise (Claude, Gemini). The name of the CLI is in the tooltip, and on top of an agent's card in the Office when its CLI has no mark of its own ("Claude Code", "Gemini CLI", "OpenCode"); when it is not known, or a provider's agents run more than one, the provider's name stays. See "CLI marks" below.
 
@@ -34,7 +38,7 @@ The panel updates by itself every few seconds, follows Orca's light or dark them
 ## Install
 
 ```sh
-orca plugin install cryptosecco/orca-regia-plugin --json
+orca plugin install rengaryang/orca-regia-plugin --json
 ```
 
 Orca answers with what the plugin would be granted and a command to approve it. Read that list (it is the one below), then run the command it prints. To try it from a folder while you change it: `orca plugin dev load <folder> --json`.
@@ -46,6 +50,8 @@ Needs Orca 1.4.259 or newer. English only, for now.
 If Orca on this computer is the window and a paired Orca server holds your bots and projects, the plugin can read the server too. **It is off until you turn it on.** When Orca knows a paired server, a **Paired servers** menu appears at the bottom of the Overview: off (the default), every one, or one of them. The pick is kept in the plugin's own storage; picking sends nothing to any bot. While it is off, the bots of a server are listed with nothing about them, and the plugin asks the server nothing itself, except when you click one of its bots (see below). A bot or an agent that lives on a server carries a small server mark next to its name, on its card and on its avatar.
 
 With a server picked, the plugin runs the same read commands against it (`--environment <name>`): a bot's items, work and chats from the server the bot lives on, and workspaces, messages, orchestration workers and automations from this computer and from every server picked, joined. The effort of orchestration workers (`orchestration worker-show`) is asked on this computer only: a server's workers show their platform and model without it. Which servers exist it learns from Orca's CLI (`bot list`, and what `worktree ps` says it left out). A bot of a server with the same name as one of yours is told apart by the server mark.
+
+Review and Runs also read the selected paired servers. Session keys are scoped by host (`<host>::<sessionId>`), so the same session id on two machines never shares a record. A host that does not answer degrades to the last data read for that host, or shows an error on its card, without blocking this computer. Bot chats, sessions and Runs from different hosts never merge.
 
 - **What you click about a bot of a server goes to that server, or nowhere.** The question is read again there and your choice is sent there, and only to a bot on the same computer as the item: an item's number means something only where the item is. Otherwise nothing is sent and the card says why. A click that opens a chat or a tab opens the server's own, never one of this computer with the same path. Orca's workspace list often leaves paired servers out: the id to open comes from that server's `worktree ps`, and never leaves the worker. A git worktree of a server, which Orca does not open yet, opens its bot's home instead, and the panel says so. A click on a bot of a server opens its chat also while that server is off in the menu: the worker then asks that one server for its tabs (`worktree ps`), once, to find the bot's home.
 - **A server that does not answer** is named in the header. Its bots and what they had stay on screen as they were last read, marked “not updated”, and it is not asked again for a minute, or until Orca's bot list finds it again ("refresh" asks it anyway). A choice already sent to it is remembered meanwhile, and a question you were already told about does not notify you again when the server comes back. If the panel starts while the server is silent, there is nothing read yet to keep.
@@ -67,6 +73,32 @@ The **colors** section of the **[ prefs ]** box, in the top bar, picks the panel
 
 Text keeps a contrast of at least 4.5:1 (WCAG AA) in Orca, Terminal and High contrast, and in Terminal and High contrast the red, amber, green and blue of the states stay apart with the common colour blindnesses too. The pick is kept in the plugin's own storage, like the other preferences in that box; it is not a setting, so it adds nothing to what you approved.
 
+## Review
+
+Review keeps a persistent three-state store (`review-store-v1`) in the plugin's own storage:
+
+- **Waiting on my review:** a normal chat or terminal whose turn finished, plus any blocked or waiting session. Viewing or expanding a card never clears it. Confirm done, reply, or open the conversation.
+- **In progress:** sessions whose turn is still running, or coordinators still waiting on live child workers/sub-agents, with a short handoff grace window. A quick reply moves the card to In progress immediately; it returns to review when a new reply arrives or after the grace window.
+- **Done:** completed or manually confirmed conversations, hidden by default unless **Show completed conversations and Run history** is on.
+
+On first use, existing conversations are quietly archived as Done (configurable). A later new reply brings them back to review. Reply hashes plus a 5-second timestamp jitter guard avoid resurrections from identical text or a 1 ms timestamp bump. Delegated and subordinate turns (supervised workers, `worker-list` dispatches, agent mail handoffs, `agent launch` delegations) are reviewed by their Bot/coordinator; direct human turns stay in your review. Bot chats complete automatically when a normal turn ends; blocked/waiting Bot chats still enter review. Bot "Needs you" items stay in the Queue and are not duplicated here.
+
+## Runs & tickets
+
+The Runs view reads orchestration data through a fixed whitelist: `orchestration run-list --limit <N> --full`, `orchestration task-list --run <id> --full`, `orchestration run-show --id <id> --full`, `orchestration worker-read --dispatch <id> --limit <N> --full`, plus the existing `worker-list`, `worker-show`, `inbox`, `worktree ps`, `agent list`, `terminal list`, `project list` and `agent installed` reads.
+
+Ticket states: `blocked` (with `blockedQuestion`), `ready`, `pending` (an overdue `复查：YYYY-MM-DD` / `Review: YYYY-MM-DD` date is highlighted), `failed`, `dispatched`, `completed` and `cancelled`. Dependencies, Router/Executor messages, spec/result and completed-task counts grouped by Run, project, workspace and agent are shown. Runs without a coordinator handle get a Run-level "No Router" row. Blocked/failed/overdue tickets whose Run has no live worker and whose execution window ended (`stopped`/`failed`/`exited`/`released`) for more than 60 minutes are marked lost and archived as history.
+
+The panel receives a cache preview capped at 250 KB (`review-runs-cache-v1`), keeping every pending Run first and reporting `shown / total`. Historical items are hidden by default; **Clean history** persists `dismissedAt` so unchanged archived items stay hidden while a changed fingerprint can surface again.
+
+All writes in Runs are explicit clicks: replying to a message (`orchestration reply --id <msgId> --body <text> --full`), asking the Router to reassess (`orchestration send --type question` to the Run coordinator), and session quick replies (`agent send`). Confirm/reopen/Clean only touch the plugin's own storage.
+
+## Queue scan, notifications and Doctor
+
+- **Queue scan:** off by default; choose 15m / 30m / 1h / 6h in Settings or run it manually from **Health & Doctor** in the Runs view. It scans the same visible set as the Runs list for `blocked`, unanswered `question`/`escalation`, `overdue-pending`, `failed` and `no-router` items. Desktop notifications are deduplicated by a stable per-category fingerprint; unchanged queues never re-notify, and the first scan records a silent baseline. Category toggles are separate settings.
+- **Status bar:** adds filtered review/Run counts (`N to review · M urgent`) next to the Queue counts. Counts, the panel scoreboard, host/workspace filters, the scan and the list all use the same visible set (history, lost, confirmed and cleaned items excluded). When the current host/workspace scope has zero items but other scopes have urgent ones, the panel says so and offers **Show all**.
+- **Doctor:** checks CLI and runtime versions, manifest `engines`, storage schema version/read-only state, and available/required host API methods. Results are shown in the collapsible **Health & Doctor** area of the Runs view.
+
 ## What it is allowed to do
 
 It is a full-access plugin (`trusted-worker`): part of it is Node code that runs with your user account. It has to be, because Orca's plugin API has no way to list bots, their items or the messages between agents; the plugin gets those by running Orca's own CLI (`orca`; on Linux `orca-ide`).
@@ -79,12 +111,12 @@ It asks Orca for six capabilities:
 | `agent:read` | hearing when an agent's status changes. The CLI is read on the plugin's own timer, so an event does not start a read of its own |
 | `workspace:write` | the click: show a workspace, focus a terminal, show the right sidebar. Nothing else is written |
 | `notifications:show` | the desktop notification; a setting turns it off |
-| `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, and which choices were already sent |
+| `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, which choices were already sent, `review-store-v1`, `review-runs-v1`, the Run cache preview, scan/doctor records and the selected Review host/workspace filter |
 | `settings:own` | reading the settings below |
 
 ### What it reads
 
-- **The Orca CLI**, from a fixed list of ten read commands, one at a time except `worker-show`, which runs in the background, two at most at once: `bot list`, `bot item list`, `bot work list`, `bot chats`, `worktree ps`, `automations list`, `orchestration inbox`, `orchestration worker-list`, `orchestration worker-show --dispatch <id> --full` (in the background, once for each dispatch of this computer that `worker-list` lists with its agent, the 24 most recent at most, for the effort its worker was started with; never while platform and model are hidden in **[ prefs ]**), and `bot item show <number>` (only right before sending a choice). A bot enters a command only by its id; a dispatch only by the id `worker-list` gives it; a paired server only by its name or id, and only once you picked it in the **Paired servers** menu. On Linux the CLI is `orca-ide`; plain `orca` there is the GNOME screen reader, and the plugin never runs it.
+- **The Orca CLI**, from a fixed list of read commands. The main Regia round runs one at a time except `worker-show` in the background (two at most at once): `bot list`, `bot item list`, `bot work list`, `bot chats`, `worktree ps`, `automations list`, `orchestration inbox`, `orchestration worker-list`, `orchestration worker-show --dispatch <id> --full`, and `bot item show <number>` (only right before sending a choice). When the panel asks for Review/Runs, a scan or Doctor runs, a separate whitelist is used: `agent list`, `agent read`, `agent installed`, `bot list`, `bot chats --bot <name> --all`, `worktree ps`, `project list`, `terminal list`, `terminal show`, `status`, `orchestration run-list --limit <N> --full`, `run-show --id <id> --full`, `task-list --run <id> --full`, `worker-list`, `worker-show`, `worker-read --dispatch <id> --limit <N> --full`, and `inbox`. A bot enters a command only by its id; a dispatch/chat/Run only by a validated id; a paired server only by its name or id, and only once you picked it in the **Paired servers** menu. On Linux the CLI is `orca-ide`; plain `orca` there is the GNOME screen reader, and the plugin never runs it.
 - **`~/.orca/bots/<bot>/bot.json`**, for the bot's id, name and avatar; and the bot's uploaded picture in that folder, if it has one (up to 1 MB, checked to be a real image, links refused).
 - **Orca's own mascot pictures**, from the Orca app on your machine, for bots that use one. The plugin does not ship them.
 - **Orca's own list of the bots on your paired servers, only when `bot list` shows a bot that lives on one.** The CLI lists those bots without their picture, and the bot's folder is on the server. The Orca app on this computer keeps the list for its sidebar in its local storage (`Local Storage/leveldb` in Orca's data folder, entries named `orca.bots.pairedHostList…`). The plugin reads those files as bytes (only `NNNNNN.log` and `NNNNNN.ldb`, up to 8 MB each), keeps the entries with that name, and takes each bot's id, name and avatar from them. Nothing else in that storage is decoded or kept. With no bot on a paired server, the folder is never opened.
@@ -95,7 +127,16 @@ Messages between agents are read whole by the worker and cut to subject and firs
 
 ### What it sends, and only when you ask
 
-One command writes, and only when you picked a bot, or "the bot that asked", in the Queue's **Send choices to** menu and you click an option of a question: `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -`. It sends a status message to that bot (in the item's chat when the item is that bot's and that chat is not a group of bots', in its Home chat otherwise) with the item, the question, the option you clicked with its exact label, and the time. The text comes only from the item as Orca has it, read again a moment before; the message body goes on standard input, never on the command line. No capability covers this: it is the CLI the plugin already runs. For an item of a bot on a paired server the same command carries `--environment <server>` and runs there. See "Choices".
+| Action | Command | When |
+|---|---|---|
+| Queue choice | `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -` | Only after you picked a bot (or "the bot that asked") in the Queue's **Send choices to** menu and clicked an option of a question |
+| Confirm / reopen / Clean | none (plugin storage only) | Explicit click in Review or Runs |
+| Review quick reply | `orca agent send --id orca_session_id:<id> --text <text>` | Explicit Send in a Review card; a closed Bot chat is reopened with `orca bot chats open --chat=<id> --bot=<name>` first |
+| Run message reply | `orca orchestration reply --id <msgId> --body <text> --full` | Explicit Send in a Run/ticket row |
+| Ask Router to reassess | `orca orchestration send --run <id> --to run:<id> --from run:<id> --type question --subject "Conditions may be ready, reassess" --body ... --payload <json> --full` | Explicit **Ask Router to reassess** click |
+| Open a Bot chat | `orca bot chats open --chat=<id> --bot=<name> --focus` | Explicit **Open** click on a Bot chat card |
+
+Everything else is read-only. No read from the panel, scan or Doctor sends a message; the whitelist rejects every other write command. A paired-server command carries `--environment <server>`. The text for Queue choices comes only from the item as Orca has it, read again a moment before; the message body goes on standard input, never on the command line.
 
 ### What it never does
 
@@ -119,6 +160,17 @@ Everything works with nothing set. Settings → Plugins → Regia:
 | **Bots not there yet** | empty | Names shown dashed in the diagram until a bot with that name exists. |
 | **State file (optional)** | empty | See "The optional state file" below. Empty: off. |
 | **Orca CLI executable** | empty | Only if the CLI is somewhere unusual. Empty: the CLI of the Orca app on this machine, then the PATH (`orca`; on Linux `orca-ide`, because a plain `orca` there is the GNOME screen reader and the plugin never runs it). |
+| **Queue scan interval** | off | Off, 15 minutes, 30 minutes, 1 hour or 6 hours. Scans Runs/tickets for blocked, unanswered, overdue, failed and no-Router items and notifies only when the set changes. |
+| **Notify on blocked tasks and unanswered messages** | on | Desktop notification for new `blocked` tasks and unanswered `question`/`escalation` messages. |
+| **Notify on overdue reviews and Runs without a Router** | on | Desktop notification for pending tasks past their review date and Runs without a coordinator. |
+| **Notify on failed tasks** | on | Desktop notification for new failed tasks. |
+| **Notify when a conversation enters Review** | on | Desktop notification when a conversation finishes a turn and enters Waiting on my review. |
+| **Show completed conversations and Run history** | off | Shows the Done section in Review and history Runs by default. |
+| **Show the last reply preview on Review cards** | on | Shows a short preview of the last assistant reply on Review cards. |
+| **Include Bot chats in Review** | on | Reads Bot chats via `orca bot list/chats` and includes them in Review. |
+| **Include paired servers in Review and Runs** | on | Uses the selected Paired servers for Review and Runs reads as well. |
+| **Archive existing history as done on first run** | on | Quietly archives existing conversations as Done on first use so old history does not flood Review. |
+| **Workspaces to ignore in Review** | empty | Comma-separated workspace names Review should not track. |
 
 ### Choices
 
@@ -278,6 +330,8 @@ orca plugin test . --json
 
 `src/generic.test.ts` runs the plugin on invented data (`demo/demo.mjs`) with nothing configured, and checks what the worker reads, launches and calls. The bots, projects and people in that file are made up. `src/colors.test.ts` checks the colour templates: every token set, the contrast of their text, and their section of **[ prefs ]**.
 
+`src/revisione.test.ts` covers the three-state review machine (first-run archive, Bot auto-complete, blocked/waiting, delegation filtering, child handoff and quick-reply grace windows, reply-hash/jitter guards, confirm/reopen). `src/osa.test.ts` covers Run/ticket mapping, statuses, overdue review dates, lost archiving, cleanup, filters, scan items, the 250 KB cache preview, Doctor, and deduplicated notifications. `src/pannello.test.ts` checks Review/Runs pure HTML rendering and count consistency across host/workspace filters. `src/integrazione.test.ts` drives the worker over a fake CLI: persistence (`review-store-v1`, `review-runs-v1`), explicit actions, scans, Doctor and the status bar.
+
 ## How it is made
 
 | File | What it does |
@@ -288,6 +342,12 @@ orca plugin test . --json
 | `src/norma.ts` | pure functions: from raw data to the picture the panel draws |
 | `src/opzioni.ts` | the settings and their neutral defaults |
 | `src/protocol.ts` | the contract between worker and panel |
+| `src/revisione.ts` | pure three-state review state machine (conversations, Bot chats, delegation filtering, grace windows) |
+| `src/sessioni.ts` | reads local/paired sessions and Bot chats, enriches hierarchy, and runs explicit session reply/open actions |
+| `src/osa.ts` | pure Run / ticket model: mapping contracts, states, lost/clean/reconcile, visibility, filters, scan items |
+| `src/osaRaccolta.ts`, `src/osaDettaglio.ts`, `src/osaCache.ts` | Run CLI collection and mapping, Run detail/actions, 250 KB cache preview |
+| `src/osaNotifiche.ts`, `src/osaDoctor.ts` | deduplicated scan notifications; version/manifest/storage/host Doctor checks |
+| `src/revisioneWorker.ts` | worker-side Review/Runs subsystem: persistence, scans, Doctor, actions, status summary |
 | `panel/viste.js` | the views as pure functions: from the picture to HTML |
 | `panel/contesto.js` | the context windows: the ring, the two numbers in the scoreboard, the Context view |
 | `panel/testi.js` | every text of the panel, in one table |
@@ -298,7 +358,7 @@ No build step: Orca loads the TypeScript as it is written. Code comments and ide
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Third-party marks: see [NOTICE](NOTICE.md).
+MIT. See [LICENSE](LICENSE). Original Regia © 2026 cryptosecco; fork maintained by rengaryang. The Review/Runs/scan/Doctor capabilities are adapted from rengaryang/orca-review-board v0.2.6 © 2026 ahang008 (MIT). Third-party marks: see [NOTICE](NOTICE.md).
 
 ---
 

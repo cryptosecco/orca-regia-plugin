@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0 — 2026-12-17
+
+Regia 0.10.0 is a fork of `cryptosecco/orca-regia-plugin` 0.9.5 (MIT), maintained at `rengaryang/orca-regia-plugin`. It keeps every existing Regia view, test, paired-server read, choice-sending behaviour and colour preference, and integrates the core capabilities of `rengaryang/orca-review-board` v0.2.6 (MIT, same owner). New settings were added to the manifest; existing capabilities are unchanged.
+
+### New
+
+- **Review view (`revisione`).** A persistent three-state store (`review-store-v1`): Waiting on my review / In progress / Done (done hidden by default). Conversations come from `orca agent list --json` and Bot chats (`orca bot list/chats`), on this computer and selected paired servers (host-scoped ids, per-host degradation). First use quietly archives existing conversations as Done; a new reply brings them back. Reply hashes plus a 5-second timestamp jitter guard prevent false resurrections. Quick replies (`orca agent send`) move a card to In progress with a grace window; viewing/expanding never clears a card; delegated/subordinate turns report to their Bot/coordinator; Bot chats auto-complete unless blocked/waiting. Cards show agent, title, workspace, reply preview, time, details, reply, open, confirm done and reopen. Bot "Needs you" items remain in the Queue and are not duplicated.
+- **Runs & tickets view (`runs`).** Reads `orchestration run-list --limit <N> --full`, `task-list --run <id> --full`, `run-show --id <id> --full`, `worker-read --dispatch <id> --limit <N> --full` and the existing worker/inbox/worktree/project/terminal/agent reads. Shows blocked (with blocked question), ready, pending (overdue `复查：YYYY-MM-DD` / `Review: YYYY-MM-DD`), failed, dispatched, completed and cancelled tickets, dependencies, Router/Executor messages, spec/result, completed counts grouped by Run/project/workspace/agent, and Run-level "No Router" rows. Blocked/failed/overdue tickets with no live worker and an ended execution window for over 60 minutes are marked lost and archived. Clean history persists `dismissedAt`. Details paginate `worker-read` history. Filters: clickable badges, host/workspace/project/agent/status, search, grouping. A 250 KB cache preview keeps pending Runs first and reports shown/total.
+- **Explicit click-only actions.** Run message reply (`orchestration reply`), Router reassess (`orchestration send --type question`), session quick reply (`agent send`), Bot chat open/reopen. Confirm/reopen/Clean only touch plugin storage. Ordinary reads, scans and Doctor never write.
+- **Queue scan, notifications and status bar counts.** Optional periodic scans (off/15m/30m/1h/6h) and manual scans for blocked, unanswered, overdue-pending, failed and no-router items, with per-category fingerprint deduplication and a silent first baseline. The status bar adds filtered review/Run counts. Panel badges, host/workspace filters, the scan and lists share the same visible set; when the current scope has zero items but other scopes have urgent ones, the panel offers "Show all".
+- **Health & Doctor.** Collapsible panel section with Run scan / Run doctor buttons, last scan summary, and checks for CLI/runtime versions, manifest `engines`, storage schema and host API availability.
+- **New manifest settings:** `queueScanEvery`, `notifyOnBlocked`, `notifyOnOverdue`, `notifyOnFailed`, `notifyOnReviewReady`, `showCompleted`, `showLastReply`, `includeBots`, `includeRemoteHosts`, `seedExistingDoneOnFirstRun`, `hiddenWorkspaces`.
+
+### Changed
+
+- Manifest repository points to `https://github.com/rengaryang/orca-regia-plugin`; version bumped to 0.10.0; README and NOTICE credit the MIT fork and `orca-review-board` v0.2.6.
+- Status bar item and notifications now include Review/Runs counts and scan alerts while keeping the original Queue behaviour when no review data is present.
+
 ## 0.9.5 — 2026-12-11
 
 It asks for the same capabilities and settings as 0.9.4, so updating needs no new approval. The preferences below are kept in the plugin's own storage.

@@ -1,4 +1,15 @@
 // Il contratto tra il worker (src/worker.ts) e il pannello (panel/regia.js), dichiarato una volta.
+import type { ReviewCard, ReviewBucket, WorkspaceOption as RevisioneWorkspaceOption } from './revisione'
+import type {
+  DoctorReport,
+  QueueScanEvery,
+  RunAction,
+  RunBoardSnapshot,
+  RunDetail,
+  RunRowView,
+  ScanResult,
+  ScanSummary,
+} from './osa'
 
 export type AgenteScheda = {
   tipo: string
@@ -436,6 +447,122 @@ export type Quadro = {
   zone: { percorso: string; agenti: { agente: string; progetto: string; stato: string }[] }[]
 }
 
+// ---------- Revisione delle conversazioni e Run / 工单 ----------
+
+export type RevisioneCard = ReviewCard
+export type RevisioneWorkspace = RevisioneWorkspaceOption
+export type RevisioneBucket = ReviewBucket
+
+export interface RevisioneHostOption {
+  key: string
+  name: string
+  kind: 'local' | 'remote'
+  reviewCount: number
+  workingCount: number
+  /** Perché l'ultima lettura di questo host è fallita; null se è andata bene. */
+  error: string | null
+}
+
+export interface RevisioneSettingsView {
+  queueScanEvery: QueueScanEvery
+  notifyOnBlocked: boolean
+  notifyOnOverdue: boolean
+  notifyOnFailed: boolean
+  notifyOnReviewReady: boolean
+  showCompleted: boolean
+  showLastReply: boolean
+  includeBots: boolean
+  includeRemoteHosts: boolean
+  seedExistingDoneOnFirstRun: boolean
+  hiddenWorkspaces: string[]
+}
+
+export interface ScanStatusView {
+  ok: boolean
+  scannedAt: string
+  reason?: string
+  summary: ScanSummary
+  notificationCount: number
+  error?: string
+  warnings: string[]
+}
+
+export interface DoctorStatusView extends DoctorReport {}
+
+export interface RevisioneSnapshot {
+  cards: ReviewCard[]
+  workspaces: RevisioneWorkspace[]
+  hosts: RevisioneHostOption[]
+  counts: { review: number; working: number; done: number }
+  warnings: string[]
+  refreshedAt: number
+  settings: RevisioneSettingsView
+  error: string | null
+}
+
+/** Filtro corrente del pannello (sullo storage del plugin): host e workspace scelti. */
+export type FiltroRevisione = { host: string; workspace: string }
+
+/** Tutto quello che le viste Review e Runs disegnano, da una sola lettura coerente. */
+export interface RevisioneQuadro {
+  revisione: RevisioneSnapshot
+  runs: RunBoardSnapshot
+  rows: RunRowView[]
+  hosts: RevisioneHostOption[]
+  scan: ScanStatusView | null
+  doctor: DoctorStatusView | null
+  impostazioni: RevisioneSettingsView
+  filtro: FiltroRevisione
+  quando: number
+  warnings: string[]
+}
+
+export type RevisioneAzioneTipo = 'completa' | 'riapri' | 'rispondi' | 'apri'
+
+export interface RevisioneAzione {
+  id: string
+  tipo: RevisioneAzioneTipo
+  testo?: string
+}
+
+export interface EsitoAzione {
+  ok: boolean
+  message: string
+  quadro?: RevisioneQuadro
+}
+
+export interface DettaglioRevisione {
+  ok: boolean
+  testo: string
+  errore?: string
+}
+
+export interface EsitoRunsAzione extends EsitoAzione {
+  receipt?: string
+}
+
+export interface EsitoRunsPulizia extends EsitoAzione {
+  cleaned: number
+}
+
+export interface EsitoScansione extends EsitoAzione {
+  scan: ScanResult
+}
+
+export interface EsitoDoctor extends EsitoAzione {
+  report: DoctorReport
+}
+
+export type RevisioneRunsSelezione = {
+  host?: string
+  runId: string
+  taskId?: string
+  dispatchId?: string
+  messageId?: string
+  cursor?: string
+  history?: boolean
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** L'ultimo quadro; il primo giro parte se non ce n'è ancora uno. */
@@ -451,9 +578,24 @@ declare module 'orca' {
      * dal pannello. `manca`: non è ancora stato scritto (la prova gira) o non c'è; `sconosciuta`: quell'id non è nel quadro.
      */
     'regia.registro': { input: { prova: string }; output: { stato: 'pronto' | 'manca' | 'sconosciuta'; nome: string; testo: string } }
+    /** Revisione delle conversazioni + Run / 工单 + scansione + doctor: un quadro coerente. */
+    'regia.revisione': { input: { forza?: boolean; storico?: boolean; query?: string; filtro?: FiltroRevisione } | undefined; output: RevisioneQuadro }
+    /** Azione esplicita su una card della revisione (conferma, riapri, rispondi, apri). */
+    'regia.revisione.azione': { input: RevisioneAzione; output: EsitoAzione }
+    /** Il testo completo dell'ultima risposta di una conversazione (su richiesta). */
+    'regia.revisione.dettaglio': { input: { id: string }; output: DettaglioRevisione }
+    /** Alias della lettura Runs: stesso quadro coerente. */
+    'regia.runs': { input: { forza?: boolean; storico?: boolean; query?: string; filtro?: FiltroRevisione } | undefined; output: RevisioneQuadro }
+    'regia.runs.dettaglio': { input: RevisioneRunsSelezione; output: RunDetail }
+    'regia.runs.azione': { input: RunAction; output: EsitoRunsAzione }
+    'regia.runs.pulisci': { input: Record<string, never> | undefined; output: EsitoRunsPulizia }
+    'regia.runs.scansione': { input: { motivo?: 'manual' | 'scheduled' | 'event' | 'startup'; forza?: boolean } | undefined; output: EsitoScansione }
+    'regia.runs.doctor': { input: { forza?: boolean } | undefined; output: EsitoDoctor }
   }
   interface PluginPanelEvents {
     /** Il quadro è cambiato: il pannello lo richiede con regia.quadro. */
     'regia.cambiato': { quando: number }
+    /** Revisione o Run sono cambiati (conferma, risposta, pulizia, scansione). */
+    'regia.revisione.cambiato': { quando: number }
   }
 }

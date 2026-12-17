@@ -402,7 +402,8 @@ export function piede(q) {
 }
 
 /** Il numero sulla scheda «Coda» conta le cose di «Decidi adesso», come la barra di stato: in ambra se ce ne sono. */
-export function schede(q) {
+export function schede(q, stato = null) {
+  const conti = stato?.revisione || stato?.runs ? contiRevisioneElenco(stato.revisione, stato.rows, stato.filtro) : { review: 0, runs: 0, urgent: 0 }
   return [
     ['panoramica', T.schede.overview, q.bot.length, ''],
     ['coda', T.schede.queue, q.coda.decidi.length, q.coda.decidi.length ? 'aspetta' : ''],
@@ -410,7 +411,9 @@ export function schede(q) {
     ['ufficio', T.schede.office, contiTabellone(q).agenti, ''],
     ...CTX.schede(q),
     // Gli incroci li sa solo il file di stato facoltativo: senza, la scheda non c'è.
-    ...(q.fonti.motore.spento ? [] : [['incroci', T.schede.overlaps, q.incroci.length, q.incroci.length ? 'aspetta' : '']])
+    ...(q.fonti.motore.spento ? [] : [['incroci', T.schede.overlaps, q.incroci.length, q.incroci.length ? 'aspetta' : '']]),
+    ['revisione', T.schede.review, conti.review, conti.review ? 'aspetta' : ''],
+    ['runs', T.schede.runs, conti.runs, conti.urgent ? 'aspetta' : '']
   ]
 }
 
@@ -1849,6 +1852,490 @@ export function incroci(q) {
     <h2>${T.incroci.single} <small>${T.incroci.singleHint}</small></h2>
     ${soli.map(zona).join('') || `<p class="niente">${T.incroci.noOther}</p>`}
     ${comeSiLegge(T.incroci.rule)}`
+}
+
+// ---------- Review: conversazioni in attesa, in corso, completate ----------
+
+export const REV_TUTTO = { host: '__all__', workspace: '__all__' }
+
+function rvNorm(filtro) {
+  return { host: filtro?.host || '__all__', workspace: filtro?.workspace || '__all__' }
+}
+
+function rvInScope(host, workspace, filtro) {
+  return (filtro.host === '__all__' || host === filtro.host) && (filtro.workspace === '__all__' || workspace === filtro.workspace)
+}
+
+/** Le card della revisione filtrate per host e workspace, divise per stato. */
+export function revisioneFiltrata(snap, filtro = REV_TUTTO) {
+  const f = rvNorm(filtro)
+  const cards = (snap?.cards ?? []).filter((c) => rvInScope(c.host, c.workspace, f))
+  return {
+    cards,
+    waiting: cards.filter((c) => c.bucket === 'review'),
+    working: cards.filter((c) => c.bucket === 'working'),
+    done: cards.filter((c) => c.bucket === 'done')
+  }
+}
+
+export function rigaInScope(row, filtro = REV_TUTTO) {
+  const f = rvNorm(filtro)
+  if (f.host !== '__all__' && row.host !== f.host) return false
+  if (f.workspace !== '__all__') {
+    const nomi = [row.workspace, row.workspaceName].filter(Boolean)
+    if (!nomi.includes(f.workspace)) return false
+  }
+  return true
+}
+
+export const rigaPronta = (row) => row.section === 'attention' && !row.confirmed && !row.lost
+export const rigaLavoro = (row) => row.section === 'working' && !row.confirmed && !row.lost
+export const rigaUrgente = (row) => rigaPronta(row) && ['blocked', 'failed', 'overdue-pending'].includes(row.ticketStatus)
+export const rigaVisibile = (row) => rigaPronta(row) || rigaLavoro(row)
+
+/** Le righe Runs che il pannello mostra, con gli stessi filtri del worker. */
+export function runsVisibili(rows, f = {}) {
+  const scope = { host: f.host || '__all__', workspace: f.workspace || '__all__' }
+  const includeHistory = f.includeHistory === true || f.status === 'history' || f.status === 'completed'
+  const needle = String(f.query || '').trim().toLowerCase()
+  return (rows ?? []).filter((row) => {
+    if (!rigaInScope(row, scope)) return false
+    if (f.project && f.project !== '__all__' && row.project !== f.project) return false
+    if (f.agent && f.agent !== '__all__' && row.agent !== f.agent) return false
+    if (f.status && f.status !== '__all__') {
+      if (f.status === 'attention') {
+        if (!rigaPronta(row)) return false
+      } else if (f.status === 'active') {
+        if (!rigaLavoro(row) || !['pending', 'ready', 'dispatched'].includes(row.ticketStatus)) return false
+      } else if (f.status === 'urgent') {
+        if (!rigaUrgente(row)) return false
+      } else if (f.status === 'history') {
+        if (row.section !== 'history') return false
+      } else if (f.status === 'run') {
+        if (row.kind !== 'run') return false
+      } else if (row.ticketStatus !== f.status) return false
+    }
+    if (!includeHistory && row.section === 'history') return false
+    if (needle) {
+      const paglia = [
+        row.title,
+        row.summary,
+        row.spec,
+        row.result,
+        row.runName,
+        row.objective,
+        row.agent,
+        row.workspaceName,
+        row.projectName,
+        row.status,
+        ...(row.messages ?? []).map((m) => `${m.subject} ${m.body}`)
+      ]
+        .join(' ')
+        .toLowerCase()
+      if (!paglia.includes(needle)) return false
+    }
+    return true
+  })
+}
+
+/** Raggruppa le righe Runs per Run, progetto, workspace o agente. */
+export function raggruppaRighe(rows, modo = 'run') {
+  const gruppi = new Map()
+  for (const row of rows) {
+    const chiave = modo === 'project' ? row.project || '__none__' : modo === 'workspace' ? row.workspace || '__none__' : modo === 'agent' ? row.agent || '__none__' : row.runId
+    const nome =
+      modo === 'project'
+        ? row.projectName || 'Unassigned project'
+        : modo === 'workspace'
+          ? row.workspaceName || 'Ungrouped workspace'
+          : modo === 'agent'
+            ? row.agent || 'Unspecified agent'
+            : row.runName || row.runId
+    const g = gruppi.get(chiave)
+    if (g) g.rows.push(row)
+    else gruppi.set(chiave, { key: chiave, name: nome, rows: [row] })
+  }
+  return [...gruppi.values()].sort((a, b) => b.rows.length - a.rows.length || a.name.localeCompare(b.name))
+}
+
+/** I conteggi della stessa visibilità: host/workspace, esclusi storia, persi, conferme e pulizie. */
+export function contiCombinati(snap, rows, filtro = REV_TUTTO, opzioni = {}) {
+  const f = rvNorm(filtro)
+  const rv = revisioneFiltrata(snap, f)
+  const visibili = runsVisibili(rows, { host: f.host, workspace: f.workspace, project: opzioni.project, agent: opzioni.agent, query: opzioni.query, includeHistory: false })
+  const pronte = visibili.filter(rigaPronta)
+  const lavoro = visibili.filter(rigaLavoro)
+  const urgenti = visibili.filter(rigaUrgente)
+  const urgentiCard = rv.waiting.filter((c) => c.needsDecision)
+  const tuttiRuns = runsVisibili(rows, { host: '__all__', workspace: '__all__', includeHistory: false, project: opzioni.project, agent: opzioni.agent, query: opzioni.query })
+  const tutteCard = revisioneFiltrata(snap, REV_TUTTO).waiting.filter((c) => c.needsDecision)
+  const urgentiTutti = tuttiRuns.filter(rigaUrgente).length + tutteCard.length
+  const urgent = urgenti.length + urgentiCard.length
+  return {
+    review: rv.waiting.length,
+    runTickets: pronte.length,
+    todo: rv.waiting.length + pronte.length,
+    urgent,
+    otherUrgent: Math.max(0, urgentiTutti - urgent),
+    working: rv.working.length + lavoro.length,
+    workingReview: rv.working.length,
+    workingRuns: lavoro.length,
+    done: rv.done.length,
+    shown: rv.waiting.length + rv.working.length + pronte.length + lavoro.length
+  }
+}
+
+/** I numeri sulle schede Review e Runs, dalla stessa visibilità del pannello. */
+export function contiRevisioneElenco(snap, rows, filtro = REV_TUTTO) {
+  const c = contiCombinati(snap, rows, filtro)
+  return { review: c.review + c.workingReview, runs: c.runTickets + c.workingRuns, urgent: c.urgent }
+}
+
+const TICKET_LABEL = (s) => {
+  const r = T.runs
+  switch (s) {
+    case 'blocked':
+      return r.blocked
+    case 'failed':
+      return r.failed
+    case 'overdue-pending':
+      return r.overdue
+    case 'unanswered':
+      return r.unanswered
+    case 'no-router':
+      return r.noRouter
+    case 'completed':
+      return r.completed
+    case 'cancelled':
+      return r.completed
+    case 'pending':
+      return r.pending
+    case 'ready':
+    case 'dispatched':
+      return r.active
+    default:
+      return s
+  }
+}
+
+const tempoBreve = (ms, ora) => (ms ? fa(ms, ora) : '')
+
+function filtriScope(hosts, workspaces, filtro, attrs) {
+  const f = rvNorm(filtro)
+  const opzioniHost = [`<option value="__all__"${f.host === '__all__' ? ' selected' : ''}>${e(T.revisione.allHosts)}</option>`]
+    .concat((hosts ?? []).map((h) => `<option value="${e(h.key)}"${f.host === h.key ? ' selected' : ''}>${e(h.name || h.key)}${h.error ? ` · ${e(h.error)}` : ''}</option>`))
+    .join('')
+  const nomiWs = []
+  for (const w of workspaces ?? []) {
+    if (f.host !== '__all__' && w.host && w.host !== f.host) continue
+    if (!nomiWs.includes(w.name)) nomiWs.push(w.name)
+  }
+  const opzioniWs = [`<option value="__all__"${f.workspace === '__all__' ? ' selected' : ''}>${e(T.revisione.allWorkspaces)}</option>`]
+    .concat(nomiWs.map((n) => `<option value="${e(n)}"${f.workspace === n ? ' selected' : ''}>${e(n)}</option>`))
+    .join('')
+  return `<label class="rev-filtro"><span>${e(T.revisione.filterHost)}</span><select ${attrs.host} aria-label="${e(T.revisione.filterHost)}">${opzioniHost}</select></label><label class="rev-filtro"><span>${e(T.revisione.filterWorkspace)}</span><select ${attrs.workspace} aria-label="${e(T.revisione.filterWorkspace)}">${opzioniWs}</select></label>`
+}
+
+function testataRevisione(q, stato) {
+  const f = rvNorm(stato.filtro)
+  const hosts = stato.hosts || stato.revisione?.hosts || []
+  const workspaces = stato.revisione?.workspaces || []
+  const conti = contiCombinati(stato.revisione, stato.rows, f)
+  const badge = (vista, filtro, n, testo, tono = '') =>
+    n > 0 || filtro === ''
+      ? `<button type="button" class="badge-rev ${tono}" data-vista="${vista}"${filtro ? (vista === 'revisione' ? ` data-rev-sezione="${filtro}"` : ` data-runs-filtro-stato="${filtro}"`) : ''}${filtro === '' ? ' data-rev-tutto="1"' : ''} aria-label="${e(testo)}"><b>${n}</b> ${e(testo)}</button>`
+      : ''
+  const altri = conti.otherUrgent
+    ? `<p class="rev-altri">${e(T.revisione.otherUrgent(conti.otherUrgent))} <button type="button" class="tasto" data-rev-tutto="1">${e(T.revisione.showAll)}</button></p>`
+    : ''
+  return `<section class="rev-testa box">
+    <div class="rev-badges" aria-label="${e(T.runs.runsAria)}">
+      <button type="button" class="badge-rev" data-vista="revisione" data-rev-sezione="review" title="${e(T.revisione.waiting)}"><b>${conti.review}</b> ${e(T.revisione.waiting)}</button>
+      <button type="button" class="badge-rev ${conti.runTickets ? 'ambra' : ''}" data-vista="runs" data-runs-filtro-stato="attention" title="${e(T.runs.pending)}"><b>${conti.runTickets}</b> ${e(T.runs.pending)}</button>
+      <button type="button" class="badge-rev ${conti.urgent ? 'rosso' : ''}" data-vista="runs" data-runs-filtro-stato="urgent" title="${e(T.runs.urgent)}"><b>${conti.urgent}</b> ${e(T.runs.urgent)}</button>
+      <button type="button" class="badge-rev" data-vista="runs" data-runs-filtro-stato="active" title="${e(T.revisione.working)}"><b>${conti.working}</b> ${e(T.revisione.working)}</button>
+      <span class="muto rev-tot">${e(T.revisione.toReview(conti.todo, conti.review, conti.runTickets))}</span>
+    </div>
+    <div class="rev-filtri">${filtriScope(hosts, workspaces, f, { host: 'data-rev-filtro-host', workspace: 'data-rev-filtro-workspace' })}</div>
+    ${altri}
+  </section>`
+}
+
+function schedaRevisione(c, ctx) {
+  const ora = ctx.ora
+  const aperta = (ctx.espansi || []).includes(c.id)
+  const dett = (ctx.dettagli || {})[c.id]
+  const esito = (ctx.esiti || {})[c.id]
+  const rispondo = ctx.rispondi === c.id
+  const k = c.needsDecision ? 'aspetta' : c.bucket === 'working' ? 'lavoro' : c.bucket === 'done' ? 'finito' : 'fermo'
+  const tag = []
+  if (c.isBotChat) tag.push(T.revisione.fromBot)
+  if (c.needsDecision) tag.push(T.revisione.needsYou)
+  if (c.waitingForChildren) tag.push(T.revisione.workingForChildren)
+  if (c.delegatedReviewerName) tag.push(T.revisione.delegated(c.delegatedReviewerName))
+  const azioni = [
+    c.bucket === 'review' ? `<button type="button" class="tasto" data-rev-azione="completa" data-rev-id="${e(c.id)}">${e(T.revisione.confirm)}</button>` : '',
+    c.bucket === 'done' ? `<button type="button" class="tasto" data-rev-azione="riapri" data-rev-id="${e(c.id)}">${e(T.revisione.reopen)}</button>` : '',
+    c.kind === 'chat' || c.isBotChat ? `<button type="button" class="tasto" data-rev-apri-rispondi="${e(c.id)}">${e(T.revisione.reply)}</button>` : '',
+    `<button type="button" class="tasto" data-rev-azione="apri" data-rev-id="${e(c.id)}">${e(T.revisione.open)} ›</button>`,
+    `<button type="button" class="tasto" data-rev-espandi="${e(c.id)}">${e(aperta ? T.revisione.collapse : T.revisione.expand)}</button>`
+  ].filter(Boolean)
+  const dettaglio = !aperta
+    ? ''
+    : `<div class="rev-dettaglio">${dett?.stato === 'carico' ? `<p class="muto">${e(T.revisione.detailLoading)}</p>` : dett?.stato === 'errore' ? `<p class="muto c-errore">${e(T.revisione.detailFailed(dett.errore || T.pannello.errorWord))}</p>` : `<pre class="rev-testo">${e(dett?.testo || c.replyPreview || T.revisione.noReply)}</pre>`}</div>`
+  const modulo = rispondo
+    ? `<div class="rev-risposta"><textarea data-rev-testo="${e(c.id)}" rows="3" placeholder="${e(T.revisione.replyPlaceholder)}"></textarea><p class="muto">${e(T.revisione.replyHint)}</p><p class="azioni"><button type="button" class="tasto" data-rev-invia="${e(c.id)}">${e(T.revisione.send)}</button><button type="button" class="tasto" data-rev-annulla="${e(c.id)}">${e(T.revisione.cancel)}</button></p></div>`
+    : ''
+  const feedback = esito ? `<p class="rev-esito ${esito.stato === 'ok' ? 'c-verde' : esito.stato === 'attesa' ? 'muto' : 'c-errore'}">${e(esito.testo)}</p>` : ''
+  return `<article class="rev-card c-${k}" data-rev-card="${e(c.id)}" aria-label="${e(T.revisione.cardAria(c.title))}">
+    <div class="rev-card-testa">
+      <span class="segno c-${k}" aria-hidden="true">${k === 'aspetta' ? '⚠\uFE0E' : k === 'lavoro' ? '/' : k === 'finito' ? '✓' : '·'}</span>
+      <b class="rev-titolo">${e(c.title)}</b>
+      <span class="rev-agente">${e(c.agent || '')}</span>
+    </div>
+    <p class="rev-meta">${e(c.workspace || '—')}${c.hostName && c.host !== 'local' ? ` · ${e(c.hostName)}` : ''}${c.env === 'local' || !c.env ? '' : ` · ${e(c.env)}`} · ${e(tempoBreve(c.updatedAt, ora))}</p>
+    ${tag.length ? `<p class="rev-tag">${tag.map((t) => `<span>${e(t)}</span>`).join('')}</p>` : ''}
+    ${ctx.mostraUltimaRisposta !== false && c.replyPreview ? `<p class="rev-anteprima">${e(c.replyPreview)}</p>` : ''}
+    ${dettaglio}
+    ${modulo}
+    ${feedback}
+    <p class="azioni">${azioni.join('')}</p>
+  </article>`
+}
+
+function sezioneRevisione(nome, elenco, ctx, vuoto) {
+  const cards = elenco.map((c) => schedaRevisione(c, ctx)).join('')
+  return `<section class="rev-sezione" data-rev-sezione-corpo="${nome}">
+    <h2>${e(nome)} <small>${elenco.length}</small></h2>
+    ${cards || `<p class="niente">${e(vuoto)}</p>`}
+  </section>`
+}
+
+export function revisione(q, ora, stato) {
+  const s = stato || {}
+  const snap = s.revisione || null
+  if (!snap) return `<p class="scheletro">${e(T.revisione.empty)}</p>`
+  const f = rvNorm(s.filtro)
+  const rv = revisioneFiltrata(snap, f)
+  const mostraDone = s.mostraCompletati === true
+  const ctx = {
+    ora,
+    espansi: s.espansi || [],
+    dettagli: s.dettagli || {},
+    rispondi: s.rispondi || '',
+    esiti: s.esiti || {},
+    mostraUltimaRisposta: s.mostraUltimaRisposta
+  }
+  const scelta = s.sezione || ''
+  const sezioni = []
+  if (!scelta || scelta === 'review') sezioni.push(sezioneRevisione(T.revisione.waiting, rv.waiting, ctx, T.revisione.noneWaiting))
+  if (!scelta || scelta === 'working') sezioni.push(sezioneRevisione(T.revisione.working, rv.working, ctx, T.revisione.noneWorking))
+  if (mostraDone && (!scelta || scelta === 'done')) sezioni.push(sezioneRevisione(T.revisione.done, rv.done, ctx, T.revisione.noneDone))
+  const avvisi = (snap.warnings || []).map((w) => `<p class="muto">${e(w)}</p>`).join('')
+  const toggle = `<p class="rev-azioni-vista"><button type="button" class="tasto" data-rev-corpo-done="1">${e(mostraDone ? T.revisione.hideDone : T.revisione.showDone)}</button><span class="muto">${e(T.revisione.counts(rv.waiting.length, rv.working.length, rv.done.length))}</span></p>`
+  const chip = (sez, testo) => `<button type="button" class="tasto ${!scelta || scelta === sez ? 'scelto' : ''}" data-rev-sezione="${sez}">${e(testo)}</button>`
+  const scelte = scelta
+    ? `<p class="rev-sezioni">${chip('', T.runs.all)} ${chip('review', T.revisione.waiting)} ${chip('working', T.revisione.working)} ${mostraDone ? chip('done', T.revisione.done) : ''}</p>`
+    : ''
+  return `${testataRevisione(q, { ...s, revisione: snap, rows: s.rows || [] })}
+    <p class="nota">${e(T.revisione.intro)}</p>
+    ${avvisi}
+    ${scelte}
+    ${toggle}
+    ${sezioni.join('')}`
+}
+
+// ---------- Runs: Run e 工单 ----------
+
+function rigaFeedback(rowId, ctx) {
+  const f = (ctx.feedback || {})[rowId]
+  if (!f) return ''
+  const testo = f.stato === 'attesa' ? f.testo : f.stato === 'ok' ? `✓ ${f.testo}` : `✗ ${f.testo}`
+  return `<p class="runs-feedback ${f.stato === 'ok' ? 'c-verde' : f.stato === 'attesa' ? 'muto' : 'c-errore'}">${e(testo)}</p>`
+}
+
+function dettaglioRuns(row, ctx) {
+  const d = (ctx.dettagli || {})[row.id]
+  if (!d) return ''
+  if (d.stato === 'carico') return `<div class="runs-dettaglio"><p class="muto">${e(T.runs.loadingDetail)}</p></div>`
+  if (d.stato === 'errore') return `<div class="runs-dettaglio"><p class="muto c-errore">${e(T.runs.resultFailed(d.errore || T.pannello.errorWord))}</p></div>`
+  const det = d.dati || d
+  const messaggi = (det.messages || [])
+    .map(
+      (m) =>
+        `<li class="runs-msg"><span class="runs-msg-t">${e(m.type || '')} · ${e(m.from || '')}${m.to ? ` → ${e(m.to)}` : ''}${m.unread ? ' · unread' : ''}</span><b>${e(m.subject || '')}</b>${m.body ? `<p>${e(m.body)}</p>` : ''}</li>`
+    )
+    .join('')
+  const worker = (det.workers || [])
+    .map((w) => `<li><span class="mono">${e(w.dispatchId || '')}</span> · ${e(T.runs.workerState(w.state, w.liveness))}${w.agent ? ` · ${e(w.agent)}` : ''}${w.terminal ? ` · ${e(w.terminal)}` : ''}</li>`)
+    .join('')
+  const warn = (det.warnings || []).map((w) => `<p class="muto">${e(w)}</p>`).join('')
+  return `<div class="runs-dettaglio">
+    ${det.spec ? `<h4>${e(T.runs.spec)}</h4><pre class="runs-pre">${e(det.spec)}</pre>` : ''}
+    ${det.result ? `<h4>${e(T.runs.result)}</h4><pre class="runs-pre">${e(det.result)}</pre>` : ''}
+    <h4>${e(T.runs.messages)} <small>${(det.messages || []).length}</small></h4>
+    ${messaggi ? `<ul class="runs-msgs">${messaggi}</ul>` : `<p class="muto">${e(T.runs.noMessages)}</p>`}
+    <h4>${e(T.runs.workers)} <small>${(det.workers || []).length}</small></h4>
+    ${worker ? `<ul class="runs-workers">${worker}</ul>` : `<p class="muto">${e(T.runs.noWorkers)}</p>`}
+    ${det.text ? `<h4>${e(det.source || T.runs.details)}</h4><pre class="runs-pre runs-storia">${e(det.text)}</pre>` : ''}
+    ${det.limited ? `<p class="muto">${e(T.runs.historyLimited)}</p>` : ''}
+    ${det.cursor ? `<p><button type="button" class="tasto" data-runs-piu="${e(row.id)}">${e(T.runs.moreHistory)}</button></p>` : ''}
+    ${warn}
+  </div>`
+}
+
+function rigaRuns(row, ctx) {
+  const ora = ctx.ora
+  const espansa = (ctx.espansi || []).includes(row.id)
+  const rispondo = ctx.rispondi === row.id
+  const k = rigaUrgente(row) ? 'errore' : rigaPronta(row) ? 'aspetta' : rigaLavoro(row) ? 'lavoro' : 'finito'
+  const azioni = []
+  azioni.push(`<button type="button" class="tasto" data-runs-espandi="${e(row.id)}">${e(espansa ? T.runs.hideDetails : T.runs.details)}</button>`)
+  azioni.push(`<button type="button" class="tasto" data-runs-azione="open" data-runs-id="${e(row.id)}">${e(T.runs.open)} ›</button>`)
+  if (row.messageId) azioni.push(`<button type="button" class="tasto" data-runs-apri-rispondi="${e(row.id)}">${e(T.runs.reply)}</button>`)
+  if (row.canReassess && row.ticketStatus !== 'no-router') azioni.push(`<button type="button" class="tasto" data-runs-azione="reassess" data-runs-id="${e(row.id)}">${e(T.runs.reassess)}</button>`)
+  if (rigaPronta(row)) azioni.push(`<button type="button" class="tasto" data-rev-azione="completa" data-rev-id="${e(row.id)}">${e(T.runs.confirmDone)}</button>`)
+  if (row.confirmed || row.section === 'history') azioni.push(`<button type="button" class="tasto" data-rev-azione="riapri" data-rev-id="${e(row.id)}">${e(T.runs.reopen)}</button>`)
+  const modulo = rispondo
+    ? `<div class="runs-risposta"><textarea data-runs-testo="${e(row.id)}" rows="3" placeholder="${e(T.runs.replyPlaceholder)}"></textarea><p class="azioni"><button type="button" class="tasto" data-runs-invia="${e(row.id)}">${e(T.runs.send)}</button><button type="button" class="tasto" data-runs-annulla="${e(row.id)}">${e(T.revisione.cancel)}</button></p></div>`
+    : ''
+  const tag = []
+  if (row.lost) tag.push(T.runs.lostTag)
+  if (row.confirmed) tag.push(T.runs.confirmedTag)
+  if (row.overdue) tag.push(T.runs.overdue)
+  if (row.unread) tag.push('unread')
+  return `<article class="runs-riga c-${k}${row.lost ? ' persa' : ''}" data-runs-riga="${e(row.id)}">
+    <div class="runs-riga-testa">
+      <span class="runs-stato">${e(TICKET_LABEL(row.ticketStatus))}</span>
+      <b class="runs-titolo">${e(row.title)}</b>
+      ${tag.length ? `<span class="runs-tag">${tag.map((t) => `<i>${e(t)}</i>`).join('')}</span>` : ''}
+    </div>
+    <p class="runs-meta"><span>${e(row.runName || row.runId)}</span><span>${e(row.agent || '')}</span><span>${e(row.workspaceName || row.workspace || '—')}</span>${row.projectName && row.projectName !== row.workspaceName ? `<span>${e(row.projectName)}</span>` : ''}<span>${e(tempoBreve(Date.parse(row.updatedAt) || 0, ora))}</span></p>
+    <p class="runs-sommario">${e(row.summary || '')}</p>
+    ${rigaFeedback(row.id, ctx)}
+    ${espansa ? dettaglioRuns(row, ctx) : ''}
+    ${modulo}
+    <p class="azioni">${azioni.join('')}</p>
+  </article>`
+}
+
+function badgeRuns(stato, filtro, etichetta, valore, tono = '') {
+  const attivo = (stato.runsFiltro?.status || '') === valore
+  return `<button type="button" class="badge-rev ${tono}${attivo ? ' scelto' : ''}" data-runs-filtro-stato="${e(valore)}"><b>${filtro}</b> ${e(etichetta)}</button>`
+}
+
+function saluteRuns(stato, ora) {
+  const scan = stato.scan
+  const doc = stato.doctor
+  const g = (stato.feedback || {}).__globale
+  const testoScan = scan
+    ? `<p>${e(T.salute.scanAt(new Date(scan.scannedAt).toLocaleString(), scan.reason))}</p><p>${e(T.salute.scanSummary(scan.summary.blocked, scan.summary.unanswered, scan.summary.overduePending, scan.summary.failed, scan.summary.noRouter))}</p><p class="muto">${e(T.salute.scanNotify(scan.notificationCount || 0))}</p>${scan.error ? `<p class="c-errore">${e(T.salute.scanError(scan.error))}</p>` : ''}`
+    : `<p class="muto">${e(T.salute.scanNever)}</p>`
+  const testDoc = doc
+    ? `<p>${e(T.salute.doctorAt(new Date(doc.checkedAt).toLocaleString()))} · ${doc.ok ? '✓' : '✗'} ${e(doc.ok ? T.salute.doctorOk : T.salute.doctorProblems((doc.errors || []).length))}</p>
+       <ul class="salute-elenco">
+         <li>${e(T.salute.cli)}: ${e(doc.cliVersion || '—')}</li>
+         <li>${e(T.salute.runtime)}: ${e(doc.runtimeVersion || '—')}</li>
+         <li>${e(T.salute.engines)}: ${e(doc.manifest?.engines || '—')} (${e(doc.manifest?.version || '—')})</li>
+         <li>${e(T.salute.storage)}: ${e(String(doc.storage?.schemaVersion ?? '—'))} / ${e(String(doc.storage?.supported ?? '—'))}</li>
+         <li>${e(T.salute.hostApi)}: ${e(doc.host?.missing?.length ? T.salute.hostMissing(doc.host.missing.length) : 'ok')}</li>
+       </ul>
+       ${(doc.errors || []).length ? `<p class="c-errore">${e(T.salute.errors)}: ${doc.errors.map(e).join('; ')}</p>` : ''}
+       ${(doc.warnings || []).length ? `<p class="muto">${e(T.salute.warnings)}: ${doc.warnings.map(e).join('; ')}</p>` : ''}`
+    : `<p class="muto">${e(T.salute.doctorNever)}</p>`
+  const feedback = g ? `<p class="muto">${e(g.testo)}</p>` : ''
+  return `<details class="salute box" data-salute>
+    <summary>${e(T.salute.title)}</summary>
+    <div class="salute-corpo">
+      <h3>${e(T.salute.scanTitle)}</h3>
+      ${testoScan}
+      <h3>${e(T.salute.doctorTitle)}</h3>
+      ${testDoc}
+      ${feedback}
+      <p class="azioni"><button type="button" class="tasto" data-runs-scan="1">${e(T.runs.scan)}</button><button type="button" class="tasto" data-runs-doctor="1">${e(T.runs.doctor)}</button><button type="button" class="tasto" data-runs-pulisci="1">${e(T.runs.clean)}</button></p>
+    </div>
+  </details>`
+}
+
+export function runs(q, ora, stato) {
+  const s = stato || {}
+  const snap = s.runs || null
+  const rows = s.rows || []
+  const f = rvNorm(s.filtro)
+  const fr = { host: f.host, workspace: f.workspace, project: s.runsFiltro?.project || '__all__', agent: s.runsFiltro?.agent || '__all__', query: s.runsFiltro?.query || '', status: s.runsFiltro?.status || '', includeHistory: s.runsFiltro?.storico === true }
+  const baseScope = runsVisibili(rows, { host: f.host, workspace: f.workspace, project: fr.project, agent: fr.agent, query: fr.query, includeHistory: true })
+  const visibili = runsVisibili(rows, fr)
+  const pronte = baseScope.filter(rigaPronta)
+  const lavoro = baseScope.filter(rigaLavoro)
+  const urgenti = pronte.filter(rigaUrgente)
+  const completate = baseScope.filter((r) => r.ticketStatus === 'completed' && !r.lost)
+  const altri = baseScope.filter((r) => r.section === 'history').length
+  const ctx = {
+    ora,
+    espansi: s.espansiRuns || [],
+    dettagli: s.dettagliRuns || {},
+    rispondi: s.rispondiRuns || '',
+    feedback: s.feedbackRuns || {}
+  }
+  const gruppi = raggruppaRighe(visibili, s.runsFiltro?.gruppo || 'run')
+  const progetti = [...new Set(baseScope.map((r) => r.project).filter(Boolean))].sort()
+  const agenti = [...new Set(baseScope.map((r) => r.agent).filter(Boolean))].sort()
+  const opz = (v, etichetta, sel) => `<option value="${e(v)}"${v === sel ? ' selected' : ''}>${e(etichetta)}</option>`
+  const filtroProgetto = `<label class="rev-filtro"><span>${e(T.runs.project)}</span><select data-runs-filtro-progetto aria-label="${e(T.runs.selectLabel(T.runs.project))}">${opz('__all__', T.runs.all, fr.project)}${progetti.map((p) => opz(p, p, fr.project)).join('')}</select></label>`
+  const filtroAgente = `<label class="rev-filtro"><span>${e(T.runs.agent)}</span><select data-runs-filtro-agente aria-label="${e(T.runs.selectLabel(T.runs.agent))}">${opz('__all__', T.runs.all, fr.agent)}${agenti.map((a) => opz(a, a, fr.agent)).join('')}</select></label>`
+  const gruppiScelta = ['run', 'project', 'workspace', 'agent'].map((m) => opz(m, T.runs[m === 'run' ? 'groupRun' : m === 'project' ? 'groupProject' : m === 'workspace' ? 'groupWorkspace' : 'groupAgent'], s.runsFiltro?.gruppo || 'run')).join('')
+  const filtroGruppo = `<label class="rev-filtro"><span>${e(T.runs.group)}</span><select data-runs-gruppo aria-label="${e(T.runs.groupLabel)}">${gruppiScelta}</select></label>`
+  const storico = s.runsFiltro?.storico === true
+  const cache = snap?.cache
+  const hintCache = cache?.truncated ? `<p class="muto">${e(T.runs.cacheHint(cache.shownRuns ?? snap.runs.length, cache.totalRuns ?? snap.runs.length))}</p>` : ''
+  const avvisi = (snap?.warnings || s.warnings || []).map((w) => `<p class="muto">${e(w)}</p>`).join('')
+  const elenco = visibili.length
+    ? gruppi
+        .map(
+          (g) =>
+            `<section class="runs-gruppo"><h2>${e(g.name)} <small>${g.rows.length}</small></h2>${g.rows.map((r) => rigaRuns(r, ctx)).join('')}</section>`
+        )
+        .join('')
+    : `<p class="niente">${e(T.runs.empty)}</p>`
+  const hiddenHint = `<p class="runs-azioni-elenco">${!storico && altri > 0 ? `<span class="muto">${e(T.runs.hiddenCount(altri))}</span> ` : ''}<button type="button" class="tasto" data-runs-storico="1">${e(storico ? T.runs.hideHistory : T.runs.showHistory)}</button> <button type="button" class="tasto" data-runs-pulisci="1">${e(T.runs.clean)}</button></p>`
+  const stats = snap?.stats
+  const gruppiCompletati = stats && stats.completedTasks > 0
+    ? `<details class="runs-completati box"><summary>${e(T.runs.completedTasks(stats.completedTasks))}</summary><div class="runs-gruppi-completati">${[
+        ['byRun', T.runs.completedByRun],
+        ['byProject', T.runs.completedByProject],
+        ['byWorkspace', T.runs.completedByWorkspace],
+        ['byAgent', T.runs.completedByAgent]
+      ]
+        .map(([chiave, etichetta]) => {
+          const gruppi = stats[chiave] || []
+          return `<div><h4>${e(etichetta)}</h4>${gruppi.length ? `<ul>${gruppi.map((g) => `<li><span>${e(g.label)}</span><b>${g.count}</b></li>`).join('')}</ul>` : `<p class="muto">—</p>`}</div>`
+        })
+        .join('')}</div></details>`
+    : ''
+  return `${testataRevisione(q, { ...s, rows })}
+    <p class="nota">${e(T.runs.intro)}</p>
+    <div class="runs-badges" aria-label="${e(T.runs.runsAria)}">
+      ${badgeRuns(s, pronte.length, T.runs.pending, 'attention')}
+      ${badgeRuns(s, urgenti.length, T.runs.urgent, 'urgent', 'rosso')}
+      ${badgeRuns(s, lavoro.length, T.runs.active, 'active')}
+      ${badgeRuns(s, pronte.filter((r) => r.ticketStatus === 'blocked').length, T.runs.blocked, 'blocked')}
+      ${badgeRuns(s, pronte.filter((r) => r.ticketStatus === 'failed').length, T.runs.failed, 'failed')}
+      ${badgeRuns(s, pronte.filter((r) => r.ticketStatus === 'overdue-pending').length, T.runs.overdue, 'overdue-pending')}
+      ${badgeRuns(s, pronte.filter((r) => r.ticketStatus === 'unanswered').length, T.runs.unanswered, 'unanswered')}
+      ${badgeRuns(s, pronte.filter((r) => r.ticketStatus === 'no-router').length, T.runs.noRouter, 'no-router')}
+      ${badgeRuns(s, baseScope.filter((r) => r.kind === 'run').length, T.runs.runOnly, 'run')}
+      ${badgeRuns(s, completate.length, T.runs.completed, 'completed')}
+      <button type="button" class="badge-rev${storico ? ' scelto' : ''}" data-runs-storico="1"><b>${altri}</b> ${e(storico ? T.runs.hideHistory : T.runs.showHistory)}</button>
+    </div>
+    <div class="runs-filtri">
+      ${filtriScope(s.hosts || snap?.hosts || [], s.revisione?.workspaces || [], f, { host: 'data-rev-filtro-host', workspace: 'data-rev-filtro-workspace' })}
+      ${filtroProgetto}${filtroAgente}${filtroGruppo}
+      <label class="rev-filtro rev-cerca"><span>${e(T.runs.search)}</span><input data-runs-query value="${e(fr.query)}" type="search" placeholder="${e(T.runs.search)}" aria-label="${e(T.runs.searchAria)}"></label>
+    </div>
+    ${hiddenHint}${hintCache}${avvisi}
+    ${elenco}
+    ${gruppiCompletati}
+    ${saluteRuns(s, ora)}`
 }
 
 CTX.usa({ azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente })
