@@ -8,7 +8,7 @@ import { montaPrefs } from './prefs.js'
 
 const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
-const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci }
+const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci, revisione: V.revisione, runs: V.runs }
 
 // Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin, che
 // arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
@@ -32,6 +32,25 @@ let vista = 'panoramica'
 // V.chiaveScelta; quelle già inviate le sa il worker (`quadro.scelte`). Spariscono quando la domanda cambia
 // o la voce esce dalla coda.
 const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {} }
+// Revisione delle conversazioni e Run / 工单: l'ultimo quadro coerente dal worker e lo stato del pannello.
+const rev = {
+  dati: null,
+  filtro: { host: '__all__', workspace: '__all__' },
+  sezione: '',
+  mostraCompletati: false,
+  espansi: [],
+  dettagli: {},
+  rispondi: '',
+  esiti: {},
+  runsFiltro: { status: '', gruppo: 'run', storico: false, query: '', project: '__all__', agent: '__all__' },
+  espansiRuns: [],
+  dettagliRuns: {},
+  rispondiRuns: '',
+  feedbackRuns: {},
+  caricano: false,
+  inAttesa: null,
+  chiesto: false
+}
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
 // Piattaforma e modello sulle schede: mostrarli o no, in breve o per intero (models.js; nello storage del pannello).
 let prefModelli = { ...PREF_MODELLI }
@@ -184,7 +203,7 @@ function disegna() {
   const ora = Date.now()
   // Se il file di stato è stato tolto, una vista che non ha più la sua scheda torna alla Overview. Se per un giro non si
   // legge, o non porta più il dato di nessuno, no: la vista resta e dice perché, e torna com'era quando torna lui.
-  const schede = V.schede(quadro)
+  const schede = V.schede(quadro, { revisione: rev.dati?.revisione || null, rows: rev.dati?.rows || [], filtro: rev.filtro })
   if (quadro.fonti.motore.spento && !schede.some(([id]) => id === vista)) vista = 'panoramica'
   // Intanto la sua scheda resta, al suo posto: se no nessuna è selezionata, e Overlaps scivola dove stava Context.
   if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(4, 0, ['contesto', T.contesto.tab, 0, ''])
@@ -209,7 +228,29 @@ function disegna() {
     void el.offsetWidth
     el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
-  metti($('vista'), VISTE[vista](q, ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  const statoRev = {
+    revisione: rev.dati?.revisione || null,
+    runs: rev.dati?.runs || null,
+    rows: rev.dati?.rows || [],
+    hosts: rev.dati?.hosts || [],
+    scan: rev.dati?.scan || null,
+    doctor: rev.dati?.doctor || null,
+    impostazioni: rev.dati?.impostazioni || null,
+    filtro: rev.filtro,
+    sezione: rev.sezione,
+    mostraCompletati: rev.mostraCompletati,
+    mostraUltimaRisposta: rev.dati?.impostazioni?.showLastReply !== false,
+    espansi: rev.espansi,
+    dettagli: rev.dettagli,
+    rispondi: rev.rispondi,
+    esiti: rev.esiti,
+    runsFiltro: rev.runsFiltro,
+    espansiRuns: rev.espansiRuns,
+    dettagliRuns: rev.dettagliRuns,
+    rispondiRuns: rev.rispondiRuns,
+    feedbackRuns: rev.feedbackRuns
+  }
+  metti($('vista'), VISTE[vista](q, ora, { ...scelte, ...statoRev, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -334,6 +375,7 @@ async function carica(nome = 'regia.quadro') {
     scelte.esiti = esitiVivi(scelte.esiti, quadro)
     disegna()
     lampeggia(quadro)
+    if (vista === 'revisione' || vista === 'runs') void caricaRevisione(false)
   } catch (errore) {
     // Resta scritto nei log del plugin (`orca plugin logs`): un errore qui non deve passare in silenzio.
     console.error('[panel]', errore)
@@ -397,6 +439,131 @@ async function apriInOrca(d) {
   // Orca non lo trova: se l'elemento ha un ripiego (la scheda del bot qui nel pannello) si va lì.
   if (d.ripiego && vai(d.ripiego)) avviso(T.pannello.openChatFallback)
   else avviso(esito.motivo || T.pannello.cannotOpen)
+}
+
+// ---------- Revisione e Run / 工单 ----------
+
+const rigaRunsDi = (id) => (rev.dati?.rows ?? []).find((r) => r.id === id) || null
+
+/** Chiede il quadro della revisione e dei Run al worker (con filtro host/workspace salvato). */
+async function caricaRevisione(forza = false, filtro) {
+  let inviato = null
+  if (filtro) {
+    rev.filtro = { host: filtro.host || '__all__', workspace: filtro.workspace || '__all__' }
+    inviato = rev.filtro
+  }
+  if (rev.caricando) {
+    rev.inAttesa = { forza: forza || Boolean(rev.inAttesa?.forza), filtro: inviato || rev.inAttesa?.filtro || null }
+    return
+  }
+  rev.caricando = true
+  try {
+    const r = await api.plugin.request(forza ? 'regia.runs' : 'regia.revisione', {
+      ...(forza ? { forza: true } : {}),
+      ...(inviato ? { filtro: inviato } : {})
+    })
+    if (r && typeof r === 'object') {
+      rev.dati = r
+      if (r.filtro) rev.filtro = r.filtro
+      if (!rev.chiesto) {
+        rev.mostraCompletati = r.impostazioni?.showCompleted === true
+        rev.chiesto = true
+      }
+      disegna()
+    }
+  } catch (errore) {
+    console.error('[panel] revisione', errore)
+  } finally {
+    rev.caricando = false
+    const attesa = rev.inAttesa
+    rev.inAttesa = null
+    if (attesa) void caricaRevisione(attesa.forza, attesa.filtro || undefined)
+  }
+}
+
+async function azioneRevisione(id, tipo, testo) {
+  const row = rigaRunsDi(id)
+  const attesa = tipo === 'rispondi' ? T.runs.sending : tipo === 'apri' ? T.runs.opening : T.revisione.confirm
+  if (row) rev.feedbackRuns = { ...rev.feedbackRuns, [id]: { stato: 'attesa', testo: attesa } }
+  else rev.esiti = { ...rev.esiti, [id]: { stato: 'attesa', testo: attesa } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.revisione.azione', { id, tipo, ...(testo ? { testo } : {}) })
+    if (esito?.quadro) rev.dati = esito.quadro
+    const ok = Boolean(esito?.ok)
+    const msg = esito?.message || (ok ? T.revisione.confirmed : T.pannello.errorWord)
+    if (row) rev.feedbackRuns = { ...rev.feedbackRuns, [id]: { stato: ok ? 'ok' : 'errore', testo: msg } }
+    else rev.esiti = { ...rev.esiti, [id]: { stato: ok ? 'ok' : 'errore', testo: msg } }
+  } catch (errore) {
+    const msg = T.revisione.failed(errore?.message || T.pannello.errorWord)
+    if (row) rev.feedbackRuns = { ...rev.feedbackRuns, [id]: { stato: 'errore', testo: msg } }
+    else rev.esiti = { ...rev.esiti, [id]: { stato: 'errore', testo: msg } }
+  }
+  if (tipo === 'rispondi') rev.rispondi = ''
+  disegna()
+}
+
+async function azioneRuns(row, kind, testo) {
+  if (!row) return
+  const attesa = kind === 'open' ? T.runs.opening : kind === 'reassess' ? T.runs.reassessing : T.runs.sending
+  rev.feedbackRuns = { ...rev.feedbackRuns, [row.id]: { stato: 'attesa', testo: attesa } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.runs.azione', {
+      host: row.host,
+      runId: row.runId,
+      ...(row.taskId ? { taskId: row.taskId } : {}),
+      ...(row.dispatchId ? { dispatchId: row.dispatchId } : {}),
+      ...(row.messageId ? { messageId: row.messageId } : {}),
+      kind,
+      ...(testo ? { text: testo } : {})
+    })
+    if (esito?.quadro) rev.dati = esito.quadro
+    const ok = Boolean(esito?.ok)
+    const buono = kind === 'reply' ? T.runs.replySent : kind === 'reassess' ? T.runs.reassessSent : esito?.message || T.runs.confirmSent
+    rev.feedbackRuns = { ...rev.feedbackRuns, [row.id]: { stato: ok ? 'ok' : 'errore', testo: ok ? buono : esito?.message || T.pannello.errorWord } }
+  } catch (errore) {
+    rev.feedbackRuns = { ...rev.feedbackRuns, [row.id]: { stato: 'errore', testo: T.runs.resultFailed(errore?.message || T.pannello.errorWord) } }
+  }
+  if (kind === 'reply') rev.rispondiRuns = ''
+  disegna()
+}
+
+async function caricaDettaglioRuns(row, history = false, cursor = '') {
+  if (!row) return
+  const prima = rev.dettagliRuns[row.id]
+  if (!history) rev.dettagliRuns = { ...rev.dettagliRuns, [row.id]: { stato: 'carico' } }
+  disegna()
+  try {
+    const d = await api.plugin.request('regia.runs.dettaglio', {
+      host: row.host,
+      runId: row.runId,
+      ...(row.taskId ? { taskId: row.taskId } : {}),
+      ...(row.dispatchId ? { dispatchId: row.dispatchId } : {}),
+      ...(row.messageId ? { messageId: row.messageId } : {}),
+      history,
+      ...(cursor ? { cursor } : {})
+    })
+    if (history && prima?.stato === 'pronto' && prima.dati) {
+      const vecchio = prima.dati
+      rev.dettagliRuns = {
+        ...rev.dettagliRuns,
+        [row.id]: {
+          stato: 'pronto',
+          dati: {
+            ...d,
+            text: `${vecchio.text || ''}\n\n${d.text || ''}`.trim(),
+            messages: [...(vecchio.messages || []), ...(d.messages || [])]
+          }
+        }
+      }
+    } else {
+      rev.dettagliRuns = { ...rev.dettagliRuns, [row.id]: { stato: 'pronto', dati: d } }
+    }
+  } catch (errore) {
+    rev.dettagliRuns = { ...rev.dettagliRuns, [row.id]: { stato: 'errore', errore: errore?.message || T.pannello.errorWord } }
+  }
+  disegna()
 }
 
 /**
@@ -516,9 +683,23 @@ document.addEventListener('click', async (evento) => {
   } else if (el.id === 'aggiorna') {
     el.disabled = true
     await carica('regia.aggiorna')
+    await caricaRevisione(true)
     el.disabled = false
   } else if (d.vista) {
     vista = d.vista in VISTE ? d.vista : 'panoramica'
+    if (vista === 'revisione') {
+      rev.sezione = 'revSezione' in d ? d.revSezione : ''
+      if (!rev.dati) void caricaRevisione()
+    } else if (vista === 'runs') {
+      if ('runsFiltroStato' in d) {
+        rev.runsFiltro = { ...rev.runsFiltro, status: d.runsFiltroStato, ...(d.runsFiltroStato === 'completed' ? { storico: true } : {}) }
+      } else rev.runsFiltro = { ...rev.runsFiltro, status: '' }
+      if (!rev.dati) void caricaRevisione()
+    }
+    if ('revTutto' in d) {
+      rev.filtro = { host: '__all__', workspace: '__all__' }
+      void caricaRevisione(false, rev.filtro)
+    }
     // Dal diagramma si arriva all'Ufficio anche già filtrato su chi aspetta.
     if ('stato' in d) {
       scelte.stato = d.stato
@@ -527,6 +708,113 @@ document.addEventListener('click', async (evento) => {
     }
     disegna()
     scrollTo(0, 0)
+  } else if ('revEspandi' in d) {
+    const id = d.revEspandi
+    const aperto = rev.espansi.includes(id)
+    rev.espansi = aperto ? rev.espansi.filter((x) => x !== id) : [...rev.espansi, id]
+    if (!aperto && !rev.dettagli[id]) {
+      rev.dettagli = { ...rev.dettagli, [id]: { stato: 'carico' } }
+      disegna()
+      try {
+        const r = await api.plugin.request('regia.revisione.dettaglio', { id })
+        rev.dettagli = { ...rev.dettagli, [id]: r?.ok ? { stato: 'pronto', testo: r.testo } : { stato: 'errore', errore: r?.errore || T.pannello.errorWord } }
+      } catch (errore) {
+        rev.dettagli = { ...rev.dettagli, [id]: { stato: 'errore', errore: errore?.message || T.pannello.errorWord } }
+      }
+    }
+    disegna()
+  } else if ('revAzione' in d) {
+    await azioneRevisione(d.revId, d.revAzione)
+  } else if ('revApriRispondi' in d) {
+    rev.rispondi = rev.rispondi === d.revApriRispondi ? '' : d.revApriRispondi
+    disegna()
+  } else if ('revInvia' in d) {
+    const id = d.revInvia
+    const box = [...document.querySelectorAll('[data-rev-testo]')].find((x) => x.dataset.revTesto === id)
+    const testo = box instanceof HTMLTextAreaElement ? box.value.trim() : ''
+    if (!testo) {
+      rev.esiti = { ...rev.esiti, [id]: { stato: 'errore', testo: T.revisione.replyHint } }
+      disegna()
+    } else await azioneRevisione(id, 'rispondi', testo)
+  } else if ('revAnnulla' in d) {
+    rev.rispondi = ''
+    disegna()
+  } else if ('revSezione' in d) {
+    rev.sezione = d.revSezione
+    disegna()
+  } else if ('revCorpoDone' in d) {
+    rev.mostraCompletati = !rev.mostraCompletati
+    disegna()
+  } else if ('revTutto' in d) {
+    rev.filtro = { host: '__all__', workspace: '__all__' }
+    void caricaRevisione(false, rev.filtro)
+  } else if ('runsEspandi' in d) {
+    const id = d.runsEspandi
+    const aperto = rev.espansiRuns.includes(id)
+    rev.espansiRuns = aperto ? rev.espansiRuns.filter((x) => x !== id) : [...rev.espansiRuns, id]
+    disegna()
+    if (!aperto && !rev.dettagliRuns[id]) await caricaDettaglioRuns(rigaRunsDi(id))
+  } else if ('runsAzione' in d) {
+    await azioneRuns(rigaRunsDi(d.runsId), d.runsAzione)
+  } else if ('runsApriRispondi' in d) {
+    rev.rispondiRuns = rev.rispondiRuns === d.runsApriRispondi ? '' : d.runsApriRispondi
+    disegna()
+  } else if ('runsInvia' in d) {
+    const id = d.runsInvia
+    const box = [...document.querySelectorAll('[data-runs-testo]')].find((x) => x.dataset.runsTesto === id)
+    const testo = box instanceof HTMLTextAreaElement ? box.value.trim() : ''
+    if (!testo) {
+      rev.feedbackRuns = { ...rev.feedbackRuns, [id]: { stato: 'errore', testo: T.runs.resultFailed(T.runs.replyPlaceholder) } }
+      disegna()
+    } else await azioneRuns(rigaRunsDi(id), 'reply', testo)
+  } else if ('runsAnnulla' in d) {
+    rev.rispondiRuns = ''
+    disegna()
+  } else if ('runsFiltroStato' in d) {
+    const stato = d.runsFiltroStato
+    const uguale = rev.runsFiltro.status === stato
+    rev.runsFiltro = { ...rev.runsFiltro, status: uguale ? '' : stato, ...(!uguale && stato === 'completed' ? { storico: true } : {}) }
+    disegna()
+  } else if ('runsStorico' in d) {
+    rev.runsFiltro = { ...rev.runsFiltro, storico: !rev.runsFiltro.storico }
+    disegna()
+  } else if ('runsPiu' in d) {
+    const row = rigaRunsDi(d.runsPiu)
+    const dett = rev.dettagliRuns[d.runsPiu]?.dati
+    if (row && dett?.cursor) await caricaDettaglioRuns(row, true, dett.cursor)
+  } else if ('runsPulisci' in d) {
+    rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'attesa', testo: T.runs.cleaning } }
+    disegna()
+    try {
+      const esito = await api.plugin.request('regia.runs.pulisci')
+      if (esito?.quadro) rev.dati = esito.quadro
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: esito?.ok === false ? 'errore' : 'ok', testo: esito?.message || T.runs.cleaned(esito?.cleaned || 0) } }
+    } catch (errore) {
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'errore', testo: T.runs.resultFailed(errore?.message || T.pannello.errorWord) } }
+    }
+    disegna()
+  } else if ('runsScan' in d) {
+    rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'attesa', testo: T.runs.scanning } }
+    disegna()
+    try {
+      const esito = await api.plugin.request('regia.runs.scansione', { motivo: 'manual', forza: true })
+      if (esito?.quadro) rev.dati = esito.quadro
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: esito?.ok === false ? 'errore' : 'ok', testo: esito?.message || T.runs.scanDone(esito?.scan?.summary?.total || 0) } }
+    } catch (errore) {
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'errore', testo: T.runs.resultFailed(errore?.message || T.pannello.errorWord) } }
+    }
+    disegna()
+  } else if ('runsDoctor' in d) {
+    rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'attesa', testo: T.runs.doctoring } }
+    disegna()
+    try {
+      const esito = await api.plugin.request('regia.runs.doctor', { forza: true })
+      if (esito?.quadro) rev.dati = esito.quadro
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: esito?.ok === false ? 'errore' : 'ok', testo: esito?.message || T.runs.doctorDone(Boolean(esito?.report?.ok)) } }
+    } catch (errore) {
+      rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'errore', testo: T.runs.resultFailed(errore?.message || T.pannello.errorWord) } }
+    }
+    disegna()
   } else if (d.vai) {
     vai(d.vai)
   } else if ('scegli' in d) {
@@ -628,8 +916,48 @@ document.addEventListener('change', async (evento) => {
   disegna()
 })
 
+// Filtri e ricerca di Review e Runs.
+document.addEventListener('change', (evento) => {
+  const el = evento.target
+  if (!(el instanceof HTMLSelectElement) && !(el instanceof HTMLInputElement)) return
+  const d = el.dataset
+  if ('revFiltroHost' in d || 'revFiltroWorkspace' in d) {
+    const host = document.querySelector('[data-rev-filtro-host]')
+    const ws = document.querySelector('[data-rev-filtro-workspace]')
+    rev.filtro = { host: host instanceof HTMLSelectElement ? host.value : rev.filtro.host, workspace: ws instanceof HTMLSelectElement ? ws.value : rev.filtro.workspace }
+    void caricaRevisione(false, rev.filtro)
+    return
+  }
+  if ('runsFiltroProgetto' in d) {
+    rev.runsFiltro = { ...rev.runsFiltro, project: el.value }
+    disegna()
+    return
+  }
+  if ('runsFiltroAgente' in d) {
+    rev.runsFiltro = { ...rev.runsFiltro, agent: el.value }
+    disegna()
+    return
+  }
+  if ('runsGruppo' in d) {
+    rev.runsFiltro = { ...rev.runsFiltro, gruppo: el.value }
+    disegna()
+    return
+  }
+  if ('runsQuery' in d) {
+    rev.runsFiltro = { ...rev.runsFiltro, query: el.value }
+    disegna()
+  }
+})
+
 // Da tastiera: i nodi del diagramma non sono <button>, quindi Invio e Spazio li premono qui.
 document.addEventListener('keydown', (evento) => {
+  const campo = evento.target instanceof HTMLInputElement && 'runsQuery' in evento.target.dataset ? evento.target : null
+  if (campo && evento.key === 'Enter') {
+    evento.preventDefault()
+    rev.runsFiltro = { ...rev.runsFiltro, query: campo.value }
+    disegna()
+    return
+  }
   if (evento.key === 'Escape') {
     if (tab.fisso || tab.sopra) { chiudiTab(); disegna() }
     else if (scelte.prova) { scelte.prova = ''; disegna() }
@@ -699,6 +1027,10 @@ api.plugin.on('regia.cambiato', () => {
   if (nascosta) arretrato = true
   else void carica()
 })
+api.plugin.on('regia.revisione.cambiato', () => {
+  if (nascosta) arretrato = true
+  else void caricaRevisione(false)
+})
 
 // Come nella prova 2: l'orologio in fondo. Il segno di chi lavora che gira (/ - \ |) lo fa il CSS (`.gira`), e
 // con prefers-reduced-motion resta fermo.
@@ -723,7 +1055,13 @@ const orologio = () => {
 let timer = []
 function avviaTimer() {
   fermaTimer()
-  timer = [setInterval(orologio, 1000), setInterval(disegna, 30_000)]
+  timer = [
+    setInterval(orologio, 1000),
+    setInterval(() => {
+      if (!nascosta && quadro) void caricaRevisione(false)
+    }, 15_000),
+    setInterval(disegna, 30_000)
+  ]
 }
 function fermaTimer() {
   for (const t of timer) clearInterval(t)
@@ -738,6 +1076,7 @@ function cambiaVisibilita() {
   if (arretrato) {
     arretrato = false
     void carica()
+    void caricaRevisione(false)
   } else disegna()
 }
 document.addEventListener('visibilitychange', cambiaVisibilita)
@@ -782,3 +1121,4 @@ prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
 await carica()
+await caricaRevisione()

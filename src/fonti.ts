@@ -46,7 +46,34 @@ export const COMANDI = {
   // bot; `sceltaChat` nella sua chat Home, quando l'item è di un altro bot (con la coda di tutti i bot).
   // Il corpo arriva sullo standard input (`--body-file -`), mai sulla riga di comando.
   scelta: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--item', '{item}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'],
-  ...(EDIZIONE.scelteAllaCoda ? {} : { sceltaChat: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'] })
+  ...(EDIZIONE.scelteAllaCoda ? {} : { sceltaChat: ['orchestration', 'send', '--from', EDIZIONE.mittente ?? 'regia', '--to', 'bot:{bot}', '--type', 'status', '--subject', '{oggetto}', '--body-file', '-'] }),
+  // Run / 工单: letture della vista Runs, della scansione della coda e del dettaglio (solo su richiesta).
+  runList: ['orchestration', 'run-list', '--limit', '{limite}', '--full'],
+  runShow: ['orchestration', 'run-show', '--id', '{run}', '--full'],
+  taskList: ['orchestration', 'task-list', '--run', '{run}', '--full'],
+  workerRead: ['orchestration', 'worker-read', '--dispatch', '{consegna}', '--limit', '{limite}', '--full'],
+  operaiRun: ['orchestration', 'worker-list', '--run', '{run}', '--limit', '100', '--full'],
+  operaiFull: ['orchestration', 'worker-list', '--limit', '100', '--full'],
+  postaFull: ['orchestration', 'inbox', '--limit', '100', '--full'],
+  // Sessioni e chat di Bot: letture della revisione.
+  agenti: ['agent', 'list'],
+  letturaAgente: ['agent', 'read', '--id', '{sessione}', '--limit', '100'],
+  chatBot: ['bot', 'chats', '--bot', '{botNome}', '--all'],
+  // Altre letture già usate da Regia o dal dottore.
+  stato: ['status'],
+  progetti: ['project', 'list'],
+  terminali: ['terminal', 'list', '--limit', '10000'],
+  installati: ['agent', 'installed'],
+  schedePs: ['worktree', 'ps', '--limit', '200'],
+  mostraOperaio: ['orchestration', 'worker-show', '--dispatch', '{consegna}', '--full'],
+  mostraTerminale: ['terminal', 'show', '--terminal', '{terminale}'],
+  // Scritture della revisione e dei Run: SOLO su clic esplicito della persona, mai da un giro.
+  rispostaMessaggio: ['orchestration', 'reply', '--id', '{messaggio}', '--body', '{testo}', '--full'],
+  rivaluta: ['orchestration', 'send', '--run', '{run}', '--to', 'run:{run}', '--from', 'run:{run}', '--type', 'question', '--subject', 'Conditions may be ready, reassess', '--body', 'Conditions may be ready, reassess', '--payload', '{payload}', '--full'],
+  rispostaSessione: ['agent', 'send', '--id', '{sessione}', '--text', '{testo}'],
+  apriChatBot: ['bot', 'chats', 'open', '--chat={chat}', '--bot={botNome}', '--focus'],
+  // Riapre una chat di Bot chiusa prima di mandarle una risposta.
+  riapriChatBot: ['bot', 'chats', 'open', '--chat={chat}', '--bot={botNome}']
 } as const
 export type NomeComando = keyof typeof COMANDI
 
@@ -306,6 +333,7 @@ export function argomentiDi(comando: NomeComando, bot?: string, server?: string)
   // `item1`, `scelta` e `sceltaChat` hanno i loro controlli: passano solo da `argomentiCon`; `sforzo` da `argomentiSforzo`.
   if (modello.includes('{item}') || modello.includes('{oggetto}')) throw new Error(`${comando} needs argomentiCon`)
   if (modello.includes('{consegna}')) throw new Error(`${comando} needs argomentiSforzo`)
+  if (modello.some((a) => /\{(?:limite|run|sessione|botNome|messaggio|testo|payload|chat)\}/.test(a))) throw new Error(`${comando} needs its own argomenti builder`)
   if (modello.includes('{bot}')) {
     if (!bot || !ID_BOT.test(bot)) throw new Error(`invalid bot id for ${comando}`)
     return [...modello.map((a) => (a === '{bot}' ? bot : a)), ...aServer(comando, server), '--json']
@@ -317,6 +345,136 @@ export function argomentiDi(comando: NomeComando, bot?: string, server?: string)
 export function argomentiSforzo(consegna: string): string[] {
   if (!ID_CONSEGNA.test(consegna)) throw new Error('invalid dispatch id for sforzo')
   return [...COMANDI.sforzo.map((a) => (a === '{consegna}' ? consegna : a)), '--json']
+}
+
+/** L'id di un Run: `run_…`, lettere, cifre, `_` e `-`. Solo così entra in un comando. */
+export const ID_RUN = /^run_[A-Za-z0-9_-]{1,120}$/
+/** Un handle di sessione: `orca_session_id:<uuid>` (o solo l'uuid). */
+export const ID_SESSIONE = /^(?:orca_session_id:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** L'id di un messaggio di orchestrazione: solo caratteri sicuri, mai in testa un `-`. */
+const ID_MESSAGGIO = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,160}$/
+const ID_CHAT_BOT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$/
+/** Un nome di bot (può avere emoji e spazi): niente caratteri di controllo, niente `-` in testa, lunghezza corta. */
+const NOME_BOT = /^(?![-\s])[^\p{Cc}]{1,160}$/u
+
+function valoreSicuro(nome: string, valore: unknown): string {
+  const clean = String(valore ?? '').trim()
+  if (!clean || clean.startsWith('-') || /[\x00-\x1f\x7f]/.test(clean) || clean.length > 400) throw new Error(`invalid ${nome}`)
+  return clean
+}
+
+/** Testo che la persona scrive (risposta, messaggio): niente controlli se non a capo e tab, entro 8000 caratteri. */
+function testoUtente(testo: unknown): string {
+  const clean = String(testo ?? '').trim()
+  if (!clean) throw new Error('empty text')
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(clean)) throw new Error('invalid characters in text')
+  return clean.slice(0, 8000)
+}
+
+function limiteIntero(limite: unknown, predefinito: number, massimo = 200): string {
+  const n = typeof limite === 'number' && Number.isFinite(limite) ? Math.trunc(limite) : predefinito
+  return String(Math.min(massimo, Math.max(1, n)))
+}
+
+const runValido = (runId: string): string => {
+  const clean = String(runId ?? '').trim()
+  if (!ID_RUN.test(clean)) throw new Error('invalid run id')
+  return clean
+}
+
+const sessioneValida = (sessione: string): string => {
+  const clean = String(sessione ?? '').trim()
+  if (!ID_SESSIONE.test(clean)) throw new Error('invalid session id')
+  return clean.startsWith('orca_session_id:') ? clean : `orca_session_id:${clean}`
+}
+
+const chatValida = (chat: string): string => {
+  const clean = String(chat ?? '').trim()
+  if (!ID_CHAT_BOT.test(clean)) throw new Error('invalid bot chat id')
+  return clean
+}
+
+const nomeBotValido = (nome: string): string => {
+  const clean = String(nome ?? '').trim()
+  if (!NOME_BOT.test(clean)) throw new Error('invalid bot name')
+  return clean
+}
+
+/** `orchestration run-list --limit <N> --full --json`. */
+export function argomentiRunList(limite = 40, server?: string): string[] {
+  return [...COMANDI.runList.map((a) => (a === '{limite}' ? limiteIntero(limite, 40, 200) : a)), ...aServer('runList', server), '--json']
+}
+
+/** `orchestration run-show --id <id> --full --json`. */
+export function argomentiRunShow(runId: string, server?: string): string[] {
+  return [...COMANDI.runShow.map((a) => (a === '{run}' ? runValido(runId) : a)), ...aServer('runShow', server), '--json']
+}
+
+/** `orchestration task-list --run <id> --full --json`. */
+export function argomentiTaskList(runId: string, server?: string): string[] {
+  return [...COMANDI.taskList.map((a) => (a === '{run}' ? runValido(runId) : a)), ...aServer('taskList', server), '--json']
+}
+
+/** `orchestration worker-read --dispatch <id> --limit <N> --full --json` (+ `--cursor` per la storia). */
+export function argomentiWorkerRead(dispatch: string, limite = 32, server?: string, cursor?: string): string[] {
+  if (!ID_CONSEGNA.test(dispatch)) throw new Error('invalid dispatch id for worker-read')
+  const base = COMANDI.workerRead.map((a) => (a === '{consegna}' ? dispatch : a === '{limite}' ? limiteIntero(limite, 32, 200) : a))
+  return [...base, ...(cursor ? ['--cursor', valoreSicuro('cursor', cursor)] : []), ...aServer('workerRead', server), '--json']
+}
+
+/** `orchestration worker-list --run <id> --limit 100 --full --json`. */
+export function argomentiOperaiRun(runId: string, server?: string): string[] {
+  return [...COMANDI.operaiRun.map((a) => (a === '{run}' ? runValido(runId) : a)), ...aServer('operaiRun', server), '--json']
+}
+
+/** `agent list --json`. */
+export function argomentiAgenti(server?: string): string[] {
+  return [...COMANDI.agenti, ...aServer('agenti', server), '--json']
+}
+
+/** `agent read --id orca_session_id:<id> --limit <N> --json`. */
+export function argomentiLetturaAgente(sessione: string, limite = 100, server?: string): string[] {
+  const ref = sessioneValida(sessione)
+  return [...COMANDI.letturaAgente.map((a) => (a === '{sessione}' ? ref : a === '100' ? limiteIntero(limite, 100, 200) : a)), ...aServer('letturaAgente', server), '--json']
+}
+
+/** `bot chats --bot <name> --all --json`. */
+export function argomentiChatBot(nomeBot: string, server?: string): string[] {
+  return [...COMANDI.chatBot.map((a) => (a === '{botNome}' ? nomeBotValido(nomeBot) : a)), ...aServer('chatBot', server), '--json']
+}
+
+/** `orchestration reply --id <msg> --body <text> --full --json`: solo su clic esplicito. */
+export function argomentiRispostaMessaggio(messaggio: string, testo: string, runId?: string, server?: string): string[] {
+  const id = valoreSicuro('message id', messaggio)
+  if (!ID_MESSAGGIO.test(id)) throw new Error('invalid message id')
+  const args = COMANDI.rispostaMessaggio.map((a) => (a === '{messaggio}' ? id : a === '{testo}' ? testoUtente(testo) : a))
+  if (runId) args.push('--run', runValido(runId))
+  return [...args, ...aServer('rispostaMessaggio', server), '--json']
+}
+
+/** `orchestration send` con `question` al Router del Run: solo su clic esplicito. */
+export function argomentiRivaluta(runId: string, payload: string, server?: string): string[] {
+  const run = runValido(runId)
+  const dati = valoreSicuro('payload', payload)
+  return [...COMANDI.rivaluta.map((a) => (a === '{run}' ? run : a === '{payload}' ? dati : a)), ...aServer('rivaluta', server), '--json']
+}
+
+/** `agent send --id orca_session_id:<id> --text <text> --json`: solo su clic esplicito. */
+export function argomentiRispostaSessione(sessione: string, testo: string, server?: string): string[] {
+  const ref = sessioneValida(sessione)
+  return [...COMANDI.rispostaSessione.map((a) => (a === '{sessione}' ? ref : a === '{testo}' ? testoUtente(testo) : a)), ...aServer('rispostaSessione', server), '--json']
+}
+
+/** Apre (o riapre) la chat di un Bot: clic esplicito, o prima di una risposta rapida. */
+export function argomentiApriChatBot(chat: string, nomeBot: string, opzioni: { focus?: boolean; riapri?: boolean; server?: string } = {}): string[] {
+  const modello = opzioni.riapri ? COMANDI.riapriChatBot : COMANDI.apriChatBot
+  const args = modello.map((a) => (a.includes('{chat}') ? a.replace('{chat}', chatValida(chat)) : a.includes('{botNome}') ? a.replace('{botNome}', nomeBotValido(nomeBot)) : a))
+  return [...args, ...aServer('apriChatBot', opzioni.server), '--json']
+}
+
+/** Comandi di sola lettura senza segnaposto, con l'eventuale server abbinato. */
+export function argomentiSemplice(comando: 'stato' | 'progetti' | 'terminali' | 'installati' | 'schedePs' | 'operaiFull' | 'postaFull', server?: string): string[] {
+  return [...COMANDI[comando], ...aServer(comando, server), '--json']
 }
 
 /** Il numero di un item, per i comandi: un intero positivo e basta. */

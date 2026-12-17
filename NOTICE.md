@@ -2,6 +2,18 @@
 
 Copyright (c) 2026 cryptosecco. Licensed under the MIT License (see LICENSE).
 
+## Fork and integrated work
+
+This fork is maintained at https://github.com/rengaryang/orca-regia-plugin, based on
+cryptosecco/orca-regia-plugin 0.9.5 (MIT, Copyright (c) 2026 cryptosecco). The original
+license and this notice are retained.
+
+The Review, Run/ticket, queue-scan/notification and Doctor capabilities added in 0.10.0 are
+adapted from rengaryang/orca-review-board v0.2.6 (MIT, Copyright (c) 2026 ahang008),
+https://github.com/rengaryang/orca-review-board. The review state machine, Run model,
+collection/detail/cache helpers, notification deduplication and Doctor checks were ported
+and rewritten for Regia's TypeScript/HTML style while keeping the same MIT terms.
+
 ## Third-party marks
 
 The MIT License covers the plugin's own code and pictures. It does not cover the marks below, which

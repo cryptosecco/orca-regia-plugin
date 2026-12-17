@@ -2,13 +2,13 @@
   "manifestVersion": 2,
   "id": "regia",
   "name": "Regia",
-  "version": "0.9.5",
-  "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests. An optional state file adds context window use. Read-only, unless you pick a bot to receive the answers you click. Paired Orca servers stay off until you turn them on.",
+  "version": "0.10.0",
+  "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests, plus a three-state Review board for conversations and a Runs & tickets view with queue scanning and Doctor checks. An optional state file adds context window use. Read-only unless you click a specific action (a queue choice, a reply, confirming a card, or asking a Run's Router to reassess). Paired Orca servers stay off until you turn them on.",
   "author": {
     "name": "cryptosecco"
   },
   "license": "MIT",
-  "repository": "https://github.com/cryptosecco/orca-regia-plugin",
+  "repository": "https://github.com/rengaryang/orca-regia-plugin",
   "icon": "assets/icon.png",
   "cover": {
     "path": "assets/overview-dark.webp",
@@ -175,6 +175,98 @@
         "key": "orcaCli",
         "title": "Orca CLI executable",
         "description": "Leave empty to use Orca's own CLI, then `orca` on the PATH.",
+        "type": "string",
+        "default": "",
+        "maxLength": 400
+      },
+      {
+        "key": "queueScanEvery",
+        "title": "Queue scan interval",
+        "description": "How often Regia scans Runs and tickets for blocked tasks, unanswered messages, overdue review dates, failed tasks and Runs without a Router. Each new set of issues sends one desktop notification per category; unchanged queues never re-notify. Manual scans are always available in the Runs view.",
+        "type": "string",
+        "default": "off",
+        "enum": [
+          "off",
+          "15m",
+          "30m",
+          "1h",
+          "6h"
+        ],
+        "enumLabels": [
+          "Off",
+          "15 minutes",
+          "30 minutes",
+          "1 hour",
+          "6 hours"
+        ]
+      },
+      {
+        "key": "notifyOnBlocked",
+        "title": "Notify on blocked tasks and unanswered messages",
+        "description": "Send a desktop notification when a scan finds blocked tasks or question/escalation messages waiting for your reply.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyOnOverdue",
+        "title": "Notify on overdue reviews and Runs without a Router",
+        "description": "Send a desktop notification when a pending task passed its review date or a Run has no Router bound.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyOnFailed",
+        "title": "Notify on failed tasks",
+        "description": "Send a desktop notification when a scan finds failed tasks.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "notifyOnReviewReady",
+        "title": "Notify when a conversation enters Review",
+        "description": "Send a desktop notification when a conversation finishes a turn and moves into Waiting on my review.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "showCompleted",
+        "title": "Show completed conversations and Run history",
+        "description": "Show the Done section in Review and include historical Runs/tickets in Runs by default. Completed items stay hidden until you ask for them.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "showLastReply",
+        "title": "Show the last reply preview on Review cards",
+        "description": "Show the first lines of the assistant's last reply on each Review card. Full text is always one click away in Details.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "includeBots",
+        "title": "Include Bot chats in Review",
+        "description": "Read Bot chats through Orca's Bot CLI and include them in Review. Bot chats finish on their own unless they need a decision.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "includeRemoteHosts",
+        "title": "Include paired servers in Review and Runs",
+        "description": "When a paired server is selected in the Paired servers menu, read its conversations and Runs too. A silent host degrades without blocking this computer.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "seedExistingDoneOnFirstRun",
+        "title": "Archive existing history as done on first run",
+        "description": "On first use, quietly archive existing conversations as Done so old chats do not flood Review. A new reply still moves a conversation back to Waiting on my review.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "hiddenWorkspaces",
+        "title": "Workspaces to ignore in Review",
+        "description": "Workspace names separated by commas (or new lines) that Review should not track.",
         "type": "string",
         "default": "",
         "maxLength": 400

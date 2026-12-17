@@ -1781,12 +1781,41 @@ const TESTI_FERMA = EDIZIONE.testi ?? { ferma: 'State file stopped', fermaBreve:
  * La voce nella barra di stato conta, nella coda e solo lì, le cose di «Decidi adesso» (al massimo
  * cinque) e quelle di oggi: «Regia · 3 to decide · 1 today». Una parte a zero non si scrive.
  */
-export function voceBarra(q: Quadro, nome = NOME): VoceBarra {
+export type RiepilogoBarraRevisione = {
+  todo: number
+  urgent: number
+  working: number
+  review?: number
+  runs?: number
+}
+
+export function voceBarra(q: Quadro, nome = NOME, revisione?: RiepilogoBarraRevisione): VoceBarra {
   const v = voceDi(q, nome)
   // Non risponde più niente.
-  return EDIZIONE.testi && !q.fonti.cli.ok && !q.fonti.motore.ok ? { ...v, tooltip: EDIZIONE.testi.nessuna } : v
+  const base = EDIZIONE.testi && !q.fonti.cli.ok && !q.fonti.motore.ok ? { ...v, tooltip: EDIZIONE.testi.nessuna } : v
+  if (!revisione || (revisione.todo <= 0 && revisione.urgent <= 0 && revisione.working <= 0)) return base
+  const todo = revisione.todo > 0 ? `${revisione.todo} to review` : ''
+  const urgente = revisione.urgent > 0 ? `${revisione.urgent} urgent` : ''
+  const lavora = revisione.working > 0 ? `${revisione.working} working` : ''
+  const riepilogo = [
+    revisione.review !== undefined ? `${revisione.review} conversation(s)` : '',
+    revisione.runs !== undefined ? `${revisione.runs} Run/ticket(s)` : '',
+    urgente
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  if (revisione.todo > 0 || revisione.urgent > 0) {
+    const testo = [base.text, todo, urgente].filter(Boolean).join(' · ')
+    const tooltip = [base.tooltip, riepilogo ? `Review: ${riepilogo}` : ''].filter(Boolean).join('\n').slice(0, MASSIMO_RIQUADRO)
+    return { text: testo, tone: revisione.urgent > 0 ? 'danger' : base.tone === 'danger' ? 'danger' : 'warning', tooltip }
+  }
+  return {
+    text: [nome, lavora].filter(Boolean).join(' · '),
+    tone: 'accent',
+    tooltip: `Review: ${riepilogo || 'nothing pending'}. Nothing waits on you.`.slice(0, MASSIMO_RIQUADRO)
+  }
 }
-type VoceBarra = { text: string; tone: 'warning' | 'neutral' | 'danger'; tooltip: string }
+type VoceBarra = { text: string; tone: 'warning' | 'neutral' | 'danger' | 'accent'; tooltip: string }
 function voceDi(q: Quadro, nome: string): VoceBarra {
   const n = q.coda.decidi.length, oggi = q.coda.oggi
   const testo = [nome, n ? `${n} to decide` : '', oggi ? `${oggi} today` : ''].filter(Boolean).join(' · ')

@@ -1,0 +1,301 @@
+// Integrazione worker: lettura sessioni/Run da una CLI finta, persistenza `review-store-v1`,
+// azioni esplicite (agent send / orchestration reply / send), pulizia, scansione con notifiche
+// deduplicate, Doctor e barra di stato.
+import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
+import { BOTS, HOME, demoCli, demoHomes } from '../demo/demo.mjs'
+import { avvia, deactivate } from './worker'
+import type { Dipendenze } from './fonti'
+
+const NOW = Date.UTC(2026, 5, 10, 12, 0, 0)
+const CHAT_ID = 'c0000000-0000-4000-8000-000000000001'
+const RUN_ID = 'run_1'
+
+function fixture() {
+  return {
+    agents: [
+      {
+        orcaSessionId: CHAT_ID,
+        kind: 'chat',
+        agent: 'claude',
+        state: 'done',
+        worktreeId: 'wt_alpha',
+        workspace: 'alpha',
+        repo: 'alpha',
+        paneKey: 'pane_1',
+        title: 'Fix the build',
+        lastAssistantMessage: 'All tests pass.',
+        updatedAt: NOW
+      }
+    ],
+    worktrees: [
+      {
+        worktreeId: 'wt_alpha',
+        isActive: true,
+        repo: 'alpha',
+        displayName: 'main',
+        agents: [{ orcaSessionId: CHAT_ID, paneKey: 'pane_1', state: 'done', prompt: 'Fix the build', stateStartedAt: NOW - 1000 }]
+      }
+    ],
+    runs: [{ id: RUN_ID, name: 'Fix auth', objective: 'Fix the auth flow', coordinator_handle: 'bot:Atlas', project: 'p1', updated_at: '2026-06-10 11:45:00' }],
+    tasks: {
+      [RUN_ID]: [
+        { id: 't1', run_id: RUN_ID, task_title: 'Rotate key', status: 'blocked', spec: 'Rotate the key', result: 'Question: rotate now?', updated_at: '2026-06-10 11:30:00', dispatch_id: 'ctx_1' },
+        { id: 't2', run_id: RUN_ID, task_title: 'Done one', status: 'completed', spec: '', result: 'ok', updated_at: '2026-06-10 11:20:00' }
+      ]
+    },
+    runWorkers: {
+      [RUN_ID]: [{ dispatchId: 'ctx_1', taskId: 't1', agent: 'claude', state: 'running', projection: { liveness: { verdict: 'live' } }, agentTerminalHandle: 'term_1' }]
+    },
+    inbox: [
+      {
+        id: 'msg_q1',
+        run_id: RUN_ID,
+        type: 'question',
+        from_handle: 'term_1',
+        to_handle: `run:${RUN_ID}`,
+        subject: 'Need a decision',
+        body: 'Which key?',
+        read: 0,
+        payload: JSON.stringify({ taskId: 't1', dispatchId: 'ctx_1' }),
+        created_at: '2026-06-10 11:00:00'
+      }
+    ],
+    workerRead: {
+      source: 'transcript',
+      transcript: { messages: [{ role: 'user', blocks: [{ type: 'text', text: 'Rotate the key' }] }, { role: 'assistant', blocks: [{ type: 'text', text: 'Waiting for the key.' }] }] },
+      cursor: 'c1'
+    },
+    hubFail: false,
+    scripts: [] as string[][]
+  }
+}
+
+function dipFinto(fx: ReturnType<typeof fixture>): { dip: Dipendenze; scritture: string[][] } {
+  const cli = demoCli(NOW) as Record<string, unknown>
+  const homes = demoHomes() as Record<string, unknown>
+  const scritture: string[][] = []
+  const dip: Dipendenze = {
+    casa: HOME,
+    vivo: () => true,
+    adesso: () => NOW,
+    lancia: async (_eseguibile, argomenti) => {
+      if (argomenti.length === 1 && argomenti[0] === '--version') return '1.4.312\n'
+      if (fx.hubFail && argomenti.includes('--environment')) throw new Error('host unreachable')
+      const chiave = argomenti.filter((a) => a !== '--json').join(' ')
+      // Scritture esplicite: registrate, mai lanciate durante le letture.
+      if (chiave.startsWith('agent send ') || chiave.startsWith('orchestration reply ') || chiave.startsWith('orchestration send ') || chiave.startsWith('bot chats open ')) {
+        scritture.push(argomenti)
+        fx.scripts.push(argomenti)
+        return JSON.stringify({ ok: true, result: { accepted: true, messageId: 'msg_new' } })
+      }
+      const risposta = (result: unknown) => JSON.stringify({ ok: true, result })
+      if (chiave === 'agent list') return risposta({ agents: fx.agents })
+      if (chiave === 'agent read --id orca_session_id:' + CHAT_ID + ' --limit 100') return risposta({ entries: [{ kind: 'message', role: 'assistant', text: 'Full reply from the transcript.' }] })
+      if (chiave === 'worktree ps --limit 200') return risposta({ worktrees: fx.worktrees })
+      if (chiave === 'worktree ps --limit 300') return risposta({ worktrees: fx.worktrees })
+      if (chiave === 'orchestration inbox --limit 100 --full') return risposta({ messages: fx.inbox })
+      if (chiave === 'orchestration inbox --limit 1000 --full --run ' + RUN_ID) return risposta({ messages: fx.inbox })
+      if (chiave === 'orchestration worker-list --limit 100 --full') return risposta({ workers: [] })
+      if (chiave === 'orchestration worker-list --run ' + RUN_ID + ' --limit 100 --full') return risposta({ workers: fx.runWorkers[RUN_ID] })
+      if (chiave === 'orchestration run-list --limit 50 --full' || chiave === 'orchestration run-list --limit 40 --full') return risposta({ runs: fx.runs })
+      if (chiave === 'orchestration run-list --limit 1 --full') return risposta({ runs: fx.runs.slice(0, 1) })
+      if (chiave === 'orchestration run-show --id ' + RUN_ID + ' --full') return risposta({ run: fx.runs[0] })
+      if (chiave === 'orchestration task-list --run ' + RUN_ID + ' --full') return risposta({ tasks: fx.tasks[RUN_ID] })
+      if (chiave.startsWith('orchestration worker-read --dispatch ctx_1 --limit 32 --full')) return risposta(fx.workerRead)
+      if (chiave.startsWith('orchestration worker-read --dispatch ctx_1 --limit 50 --full')) return risposta({ ...fx.workerRead, transcript: { messages: [{ role: 'assistant', blocks: [{ type: 'text', text: 'Older turn.' }] }] }, cursor: '' })
+      if (chiave === 'orchestration worker-show --dispatch ctx_1 --full') return risposta({ worker: fx.runWorkers[RUN_ID][0] })
+      if (chiave === 'terminal show --terminal term_1') return risposta({ terminal: { worktreeId: 'wt_alpha', agentIdentity: 'claude' } })
+      if (chiave === 'terminal list --limit 10000') return risposta({ terminals: [] })
+      if (chiave === 'project list') return risposta({ projects: [{ id: 'p1', name: 'Alpha' }] })
+      if (chiave === 'agent installed') return risposta({ agents: [] })
+      if (chiave === 'status') return risposta({ runtime: { reachable: true, appVersion: '1.4.312' }, app: { running: true, desktopWindowStatus: 'available' } })
+      if (chiave === 'bot list') return risposta(cli['bot list'])
+      if (chiave.startsWith('bot chats --bot ') && chiave.endsWith(' --all')) return risposta({ chats: [] })
+      if (chiave in cli) return JSON.stringify({ ok: true, result: cli[chiave] })
+      throw new Error('no such command in the fixture: ' + chiave)
+    },
+    lanciaCon: async () => JSON.stringify({ ok: true, result: { messageId: 'msg_demo' } }),
+    leggiFile: async (percorso) => {
+      const casa = /\/\.orca\/bots\/([^/]+)\/bot\.json$/.exec(percorso)?.[1]
+      if (casa && homes[casa]) return JSON.stringify(homes[casa])
+      throw new Error('ENOENT: ' + percorso)
+    },
+    elenca: async (cartella) => {
+      if (cartella.endsWith('/.orca/bots')) return Object.keys(homes)
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    },
+    stato: async () => {
+      throw new Error('ENOENT')
+    },
+    vero: async (percorso) => percorso,
+    leggiByte: async () => {
+      throw new Error('ENOENT')
+    },
+    dopo: () => ({ annulla() {} }),
+    osserva: () => ({ chiudi() {} })
+  }
+  return { dip, scritture }
+}
+
+let attivo: { deactivate(): Promise<void> | void } | undefined
+afterEach(async () => {
+  await attivo?.deactivate()
+  attivo = undefined
+})
+
+async function monta(fx: ReturnType<typeof fixture>, settings: Record<string, any> = {}, storage: Record<string, any> = {}) {
+  const { dip, scritture } = dipFinto(fx)
+  const host = mockHost({
+    results: {
+      'workspace.list': { workspaces: [{ id: 'wt_alpha', name: 'alpha', path: '/repo/alpha', project: 'p1' }] },
+      'workspace.open': { opened: true },
+      'terminal.focus': { focused: true },
+      'commands.run': { ran: true },
+      'notifications.show': { delivered: true },
+      'statusBar.update': { ok: true },
+      'workspace.readContext': null
+    },
+    settings,
+    storage
+  })
+  const worker = await mountWorker({ default: (orca) => avvia(orca, dip), deactivate }, { host, events: ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'], commands: ['show'] })
+  attivo = worker
+  return { host, worker, scritture }
+}
+
+test('first review read silently archives existing conversations in review-store-v1; a new reply enters review', async () => {
+  const fx = fixture()
+  const { worker, host } = await monta(fx)
+  const primo = await worker.request('regia.revisione', { forza: true })
+  assert.equal(primo.revisione.cards.length, 1)
+  assert.equal(primo.revisione.cards[0].bucket, 'done', 'first run seeds history silently')
+  assert.equal(primo.revisione.counts.review, 0)
+  assert.ok(host.data().storage['review-store-v1'], 'review-store-v1 is persisted')
+  assert.ok(host.data().storage['review-runs-v1'], 'review-runs-v1 is persisted')
+  assert.ok(primo.rows.some((r: any) => r.title === 'Rotate key' && r.ticketStatus === 'blocked'))
+  assert.equal(primo.scan, null)
+
+  fx.agents[0].lastAssistantMessage = 'All tests pass, one more fix.'
+  fx.agents[0].updatedAt = NOW + 10_000
+  const secondo = await worker.request('regia.revisione', { forza: true })
+  assert.equal(secondo.revisione.cards[0].bucket, 'review')
+  assert.equal(secondo.revisione.counts.review, 1)
+  const cardId = secondo.revisione.cards[0].id
+  assert.equal(cardId, `local::${CHAT_ID}`)
+  assert.ok(secondo.rows.some((r: any) => r.id.startsWith('runcard::local::run_1::task::t1')))
+  // No write commands during reads.
+  assert.equal(fx.scripts.length, 0)
+})
+
+test('review actions: confirm, reopen, reply (agent send), open, and full reply detail (agent read)', async () => {
+  const fx = fixture()
+  const { worker, host, scritture } = await monta(fx)
+  await worker.request('regia.revisione', { forza: true })
+  fx.agents[0].lastAssistantMessage = 'Ready for review.'
+  fx.agents[0].updatedAt = NOW + 10_000
+  const q = await worker.request('regia.revisione', { forza: true })
+  const id = q.revisione.cards[0].id
+
+  const dettaglio = await worker.request('regia.revisione.dettaglio', { id })
+  assert.equal(dettaglio.ok, true)
+  assert.ok(dettaglio.testo.includes('Full reply from the transcript.'))
+
+  const confermato = await worker.request('regia.revisione.azione', { id, tipo: 'completa' })
+  assert.equal(confermato.ok, true)
+  assert.equal(confermato.quadro?.revisione.cards[0].bucket, 'done')
+  const riaperto = await worker.request('regia.revisione.azione', { id, tipo: 'riapri' })
+  assert.equal(riaperto.quadro?.revisione.cards[0].bucket, 'review')
+
+  const risposto = await worker.request('regia.revisione.azione', { id, tipo: 'rispondi', testo: 'Looks good, ship it.' })
+  assert.equal(risposto.ok, true)
+  assert.equal(risposto.quadro?.revisione.cards[0].bucket, 'working')
+  assert.equal(scritture.length, 1)
+  assert.deepEqual(scritture[0], ['agent', 'send', '--id', `orca_session_id:${CHAT_ID}`, '--text', 'Looks good, ship it.', '--json'])
+
+  const aperto = await worker.request('regia.revisione.azione', { id, tipo: 'apri' })
+  assert.equal(aperto.ok, true)
+  assert.ok((host.callsOf('workspace.open') as any[]).some((c) => c.workspaceId === 'wt_alpha'))
+  assert.equal((host.data().storage['review-store-v1'] as any).records[id].bucket, 'working')
+})
+
+test('run actions: reply, reassess, open, detail and clean write only on explicit clicks', async () => {
+  const fx = fixture()
+  const { worker, host, scritture } = await monta(fx)
+  const q = await worker.request('regia.runs', { forza: true })
+  const taskRow = q.rows.find((r: any) => r.taskId === 't1')
+  const msgRow = q.rows.find((r: any) => r.messageId === 'msg_q1')
+  assert.ok(taskRow && msgRow)
+  assert.equal(scritture.length, 0)
+
+  const dettaglio = await worker.request('regia.runs.dettaglio', { host: 'local', runId: RUN_ID, taskId: 't1' })
+  assert.ok(dettaglio.text.includes('Waiting for the key.'))
+  assert.equal(dettaglio.spec, 'Rotate the key')
+
+  const aperto = await worker.request('regia.runs.azione', { host: 'local', runId: RUN_ID, taskId: 't1', kind: 'open' })
+  assert.equal(aperto.ok, true)
+  assert.ok((host.callsOf('terminal.focus') as any[]).some((c) => c.terminalId === 'term_1'))
+
+  const rivalutato = await worker.request('regia.runs.azione', { host: 'local', runId: RUN_ID, taskId: 't1', kind: 'reassess' })
+  assert.equal(rivalutato.ok, true)
+  assert.equal(scritture.length, 1)
+  assert.ok(scritture[0].includes('orchestration') && scritture[0].includes('send') && scritture[0].includes('question'))
+  assert.ok(scritture[0].some((a) => a.includes('run:run_1')))
+
+  const risposto = await worker.request('regia.runs.azione', { host: 'local', runId: RUN_ID, messageId: 'msg_q1', kind: 'reply', text: 'Rotate now.' })
+  assert.equal(risposto.ok, true)
+  assert.equal(scritture.length, 2)
+  assert.deepEqual(scritture[1].slice(0, 6), ['orchestration', 'reply', '--id', 'msg_q1', '--body', 'Rotate now.'])
+  assert.ok(scritture[1].includes('--full'))
+  // The replied message is archived out of the attention list.
+  assert.equal(risposto.quadro?.rows.some((r: any) => r.messageId === 'msg_q1' && r.section === 'attention'), false)
+
+  const puliti = await worker.request('regia.runs.pulisci')
+  assert.equal(puliti.ok, true)
+  assert.ok(puliti.cleaned >= 1, 'the completed task can be cleaned')
+})
+
+test('scan deduplicates notifications by fingerprint; doctor checks versions; status bar reflects review counts', async () => {
+  const fx = fixture()
+  const { worker, host } = await monta(fx)
+  await worker.request('regia.aggiorna')
+  await worker.request('regia.revisione', { forza: true })
+  fx.agents[0].lastAssistantMessage = 'Waiting for you.'
+  fx.agents[0].updatedAt = NOW + 10_000
+  await worker.request('regia.revisione', { forza: true })
+
+  const primo = await worker.request('regia.runs.scansione', { motivo: 'manual', forza: true })
+  assert.equal(primo.ok, true)
+  assert.equal(primo.scan.summary.blocked >= 1, true)
+  assert.equal(primo.scan.notificationCount, 0, 'first scan records a silent baseline')
+  const secondo = await worker.request('regia.runs.scansione', { motivo: 'manual', forza: true })
+  assert.equal(secondo.scan.notificationCount, 0, 'unchanged queue does not re-notify')
+
+  // A new blocked task changes the fingerprint and sends one notification.
+  fx.tasks[RUN_ID].push({ id: 't3', run_id: RUN_ID, task_title: 'Another blocked', status: 'blocked', spec: '', result: 'Question: now?', updated_at: '2026-06-10 11:50:00' })
+  const terzo = await worker.request('regia.runs.scansione', { motivo: 'manual', forza: true })
+  assert.equal(terzo.scan.summary.blocked >= 2, true)
+  assert.equal(terzo.scan.notificationCount, 1)
+  assert.ok((host.callsOf('notifications.show') as any[]).length >= 1)
+
+  const doc = await worker.request('regia.runs.doctor', { forza: true })
+  assert.equal(doc.ok, true)
+  assert.equal(doc.report.cliVersion, '1.4.312')
+  assert.equal(doc.report.manifest.compatible, true)
+
+  const barra = host.callsOf('statusBar.update').at(-1) as any
+  assert.ok(barra.text.includes('to review') || String(barra.tooltip).includes('Review'), JSON.stringify(barra))
+  assert.equal(barra.id, 'status')
+})
+
+test('a silent paired server degrades per host: local Review/Runs still load and the host reports its error', async () => {
+  const fx = fixture()
+  fx.hubFail = true
+  const { worker } = await monta(fx, {}, { 'server.scelto': { via: 'hub', nome: 'hub' } })
+  const q = await worker.request('regia.revisione', { forza: true })
+  assert.equal(q.revisione.cards.length, 1)
+  assert.equal(q.revisione.cards[0].host, 'local')
+  const hub = q.hosts.find((h: any) => h.key === 'hub')
+  assert.ok(hub && hub.error, 'silent host carries an error')
+  assert.ok(q.warnings.some((w: string) => w.includes('hub')))
+  assert.ok(q.rows.some((r: any) => r.title === 'Rotate key' && r.host === 'local'))
+})

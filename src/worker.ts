@@ -14,6 +14,7 @@ import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, 
 import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
+import { creaRevisioneWorker } from './revisioneWorker'
 import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
 
 /** L'id della voce nella barra di stato e quello del comando, come nel manifest. */
@@ -133,6 +134,43 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     return (EDIZIONE.impostazioni ?? impostazioniDa)(grezze)
   }
   const messaggio = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 160)
+  // Revisione delle conversazioni e Run / 工单: modulo a parte, letto solo quando il pannello lo chiede o
+  // quando la scansione a tempo è accesa. Il giro principale qui sotto resta quello di sempre.
+  const revisione = creaRevisioneWorker({
+    orca,
+    dip,
+    memoria,
+    leggiImpostazioniBase: leggiImpostazioni,
+    serverScelto: caricaServer,
+    serverNoti: () => {
+      const mappa = new Map<string, { via: string; nome: string }>()
+      for (const s of memoria.noti ?? []) if (s.via) mappa.set(s.via, { via: s.via, nome: s.nome || s.via })
+      for (const s of quadro?.fonti.cli.server ?? []) if (s.via) mappa.set(s.via, { via: s.via, nome: s.nome || s.via })
+      return [...mappa.values()]
+    },
+    onCambiato: () => {
+      void aggiornaVoce(quadro).catch((e) => orca.log('barra di stato: ' + messaggio(e)))
+    }
+  })
+  /** La voce della barra: coda di Regia + i conteggi di revisione e Run filtrati come il pannello. */
+  async function aggiornaVoce(q: Quadro | null): Promise<void> {
+    if (!q || !viva) return
+    let riepilogo: { todo: number; urgent: number; working: number; review: number; runs: number } | undefined
+    try {
+      riepilogo = await revisione.riepilogo()
+    } catch {
+      riepilogo = undefined
+    }
+    const voce = voceBarra(q, NOME, riepilogo)
+    const firma = JSON.stringify(voce)
+    if (firma === barra) return
+    try {
+      await orca.host.call('statusBar.update', { id: VOCE, ...voce })
+      barra = firma
+    } catch (e) {
+      orca.log('barra di stato: ' + messaggio(e))
+    }
+  }
 
   /**
    * I file che cambiano fanno partire un giro, senza aspettare il tempo: il file di stato facoltativo
@@ -289,15 +327,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
     // La barra di stato si tocca solo quando cambia; il pannello viene avvisato a ogni giro, così sa
     // sempre quanto sono freschi i dati.
-    const voce = voceBarra(nuovo)
-    if (JSON.stringify(voce) !== barra) {
-      try {
-        await orca.host.call('statusBar.update', { id: VOCE, ...voce })
-        barra = JSON.stringify(voce)
-      } catch (e) {
-        orca.log('barra di stato: ' + messaggio(e))
-      }
-    }
+    await aggiornaVoce(nuovo)
     await avvisa(nuovo, imp.avvisi)
     orca.panels.post('regia.cambiato', { quando: nuovo.quando })
     return nuovo
@@ -861,6 +891,24 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     return testo === null ? { stato: 'manca' as const, nome: prova.registro, testo: '' } : { stato: 'pronto' as const, nome: prova.registro, testo }
   })
 
+  // Revisione delle conversazioni e Run / 工单: il pannello li chiede quando le viste servono, e ogni
+  // azione passa da qui (solo clic espliciti; mai da un giro).
+  orca.panels.handle('regia.revisione', (chiesta) => {
+    visto()
+    return revisione.quadro(chiesta ?? undefined)
+  })
+  orca.panels.handle('regia.revisione.azione', (chiesta) => revisione.azione(chiesta))
+  orca.panels.handle('regia.revisione.dettaglio', (chiesta) => revisione.dettaglio(chiesta?.id))
+  orca.panels.handle('regia.runs', (chiesta) => {
+    visto()
+    return revisione.quadro(chiesta ?? undefined)
+  })
+  orca.panels.handle('regia.runs.dettaglio', (chiesta) => revisione.runsDettaglio(chiesta))
+  orca.panels.handle('regia.runs.azione', (chiesta) => revisione.runsAzione(chiesta))
+  orca.panels.handle('regia.runs.pulisci', () => revisione.pulisci())
+  orca.panels.handle('regia.runs.scansione', (chiesta) => revisione.scansione(chiesta ?? undefined))
+  orca.panels.handle('regia.runs.doctor', (chiesta) => revisione.doctor(chiesta?.forza === true))
+
   // Il comando della palette e il clic sulla voce di stato: fanno comparire la barra destra, dove
   // sta il pannello. Un plugin non può aprire direttamente il proprio pannello.
   orca.commands.register(COMANDO, async () => {
@@ -875,11 +923,16 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   for (const evento of ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'] as const) {
     orca.events.on(evento, () => daEvento())
   }
-  orca.settings.onDidChange?.(() => chiedi(true))
+  orca.settings.onDidChange?.(() => {
+    chiedi(true)
+    void revisione.aggiornaTimer().catch((e) => orca.log('revisione timer: ' + messaggio(e)))
+  })
+  void revisione.aggiornaTimer().catch((e) => orca.log('revisione timer: ' + messaggio(e)))
 
   ferma = () => {
     viva = false
     timer?.annulla()
+    revisione.ferma()
     for (const occhio of occhi.values()) occhio.chiudi()
     occhi.clear()
     cambi.clear()
