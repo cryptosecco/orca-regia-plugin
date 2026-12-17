@@ -5,6 +5,8 @@ import * as CTX from './contesto.js'
 import { T } from './testi.js'
 import { MARCHI as MARCHI_DI_TUTTI, NOMI_CLI } from './marchi/elenco.js'
 import { suCosa, suCosaInfo } from './models.js'
+import * as USO from './uso.js'
+export { parseImportFiles as parseUsageImportFiles } from './usoImport.js'
 
 /**
  * Le mascotte che il plugin porta con sé: nessuna, di suo. Quella di un bot arriva dal worker, che la legge
@@ -15,6 +17,8 @@ export const MARCHI = { ...MARCHI_DI_TUTTI, ...EDIZIONE.marchi }
 const { ctxDi, numeroCtx } = CTX
 /** La vista Context: i bot e gli agenti dal contesto più pieno. C'è se il file di stato porta il dato (contesto.js). */
 export const { contesto } = CTX
+/** Usage / Context Insights: riepiloghi del host, dettagli locali su richiesta e impostazioni. */
+export const uso = USO.uso
 
 export const e = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 
@@ -413,7 +417,8 @@ export function schede(q, stato = null) {
     // Gli incroci li sa solo il file di stato facoltativo: senza, la scheda non c'è.
     ...(q.fonti.motore.spento ? [] : [['incroci', T.schede.overlaps, q.incroci.length, q.incroci.length ? 'aspetta' : '']]),
     ['revisione', T.schede.review, conti.review, conti.review ? 'aspetta' : ''],
-    ['runs', T.schede.runs, conti.runs, conti.urgent ? 'aspetta' : '']
+    ['runs', T.schede.runs, conti.runs, conti.urgent ? 'aspetta' : ''],
+    ['uso', T.schede.usage, stato?.uso?.sessions?.length || 0, '']
   ]
 }
 
@@ -1214,6 +1219,10 @@ function domanda(v, dove, esiti, bot, verso) {
   const chi = v.bot || bot || ''
   return `${cb}<div class="quesiti">${quesiti
     .map((x, q) => {
+      const risposta = d.risposte && d.risposte[q]
+      if (risposta) {
+        return `<div class="quesito risposto" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p><p class="dopo-scelta c-finito" role="status">${e(T.coda.choiceRecorded(risposta.etichetta, risposta.quando ? oraDi(risposta.quando) : ''))}</p></div>`
+      }
       const fatti = esitiDomanda(v, q, x, esiti || {})
       const ferma = (es) => es && (es.stato === 'invio' || es.stato === 'inviata')
       const tasti = x.opzioni.map((o, i) => {
@@ -1309,7 +1318,7 @@ function contatori(c, filtro) {
 export function coda(q, ora, vista = {}) {
   const c = q.coda
   if (!c.presente) return `<p class="niente">${senzaCoda(q)}</p>`
-  if (!c.voci.length) return `<div class="quieto"><b>${T.coda.empty}</b><span>${c.diTutti ? T.coda.noBotItem : T.coda.botNothingPending(e(c.bot))}</span></div>${fuoriCoda(q)}`
+  if (!c.voci.length) return `<div class="quieto"><b>${T.coda.empty}</b><span>${c.diTutti ? T.coda.noBotItem : T.coda.botNothingPending(e(c.bot))}</span></div>${scelteRecenti(c, ora)}${fuoriCoda(q)}`
   const verso = (v) => versoChat(q, v)
   // Su cosa gira il worker della consegna in corso, se ce n'è una (models.js).
   const lavora = (v) => (v.lavora ? suCosa(v.lavora, q) : '')
@@ -1357,6 +1366,7 @@ export function coda(q, ora, vista = {}) {
       ${filtri}
       <div class="corsie">${fila.map(corsia).join('') || vuoto}</div>
       <p class="legenda-p muto" aria-hidden="true">${PRIORITA.map((t, p) => `<span><span class="pal p${p}"></span>${t}</span>`).join('')}</p>
+      ${scelteRecenti(c, ora)}
       ${fuoriCoda(q)}
     </section>
   </div>`
@@ -1364,6 +1374,18 @@ export function coda(q, ora, vista = {}) {
 
 /** Perché la coda non si vede: il bot scelto non è tra i bot, non ci sono bot, oppure la CLI non risponde. */
 const senzaCoda = (q) => (!q.fonti.cli.ok ? T.coda.noCli(laCoda(q.coda)) : q.coda.diTutti ? T.coda.noBots : T.coda.botNotFound(e(q.coda.bot)))
+
+/** Le scelte già partite, tenute in una riga leggera sotto la coda: non contano come attese né come decisioni. */
+function scelteRecenti(c, ora) {
+  const lista = (c && c.scelteRecenti) || []
+  if (!lista.length) return ''
+  return `<section class="scelte-recenti box" aria-label="${e(T.coda.recentChoices)}"><h3>${e(T.coda.recentChoices)}</h3><ul>${lista
+    .map((s) => {
+      const tardo = ora - s.quando >= 5 * 60_000
+      return `<li><span class="segno c-finito" aria-hidden="true">✓</span><span class="cosa"><b>${e(T.coda.recentChoice(s.numero, s.titolo, s.etichetta))}</b> <span class="muto">${e(T.coda.choiceSentAt(oraDi(s.quando)))}</span>${s.server ? ` <span class="muto">· ${e(s.server)}</span>` : ''}${tardo ? ` <span class="c-aspetta">${e(T.coda.botNotRecordedYet)}</span>` : ''}</span></li>`
+    })
+    .join('')}</ul></section>`
+}
 
 /** Quello che aspetta una risposta ma non sta in coda: si dice in una riga, senza metterlo in coda. */
 function fuoriCoda(q) {

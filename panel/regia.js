@@ -5,10 +5,12 @@ import { T } from './testi.js'
 import { avviaColori, sezioneColori } from './colors.js'
 import { sezioneModelli, PREF_MODELLI } from './models.js'
 import { montaPrefs } from './prefs.js'
+import { parseImportFiles, IMPORT_LIMITS } from './usoImport.js'
+import { serieTrend } from './uso.js'
 
 const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
-const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci, revisione: V.revisione, runs: V.runs }
+const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, contesto: V.contesto, incroci: V.incroci, revisione: V.revisione, runs: V.runs, uso: V.uso }
 
 // Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin, che
 // arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
@@ -52,6 +54,31 @@ const rev = {
   chiesto: false
 }
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
+// Usage / Context Insights: snapshot del host, import manuali (solo in questo pannello), lettura locale
+// esplicita (scartata tornando alla lista) e stato dei filtri/trend.
+const uso = {
+  dati: null,
+  importi: [],
+  importFiles: 0,
+  importEvents: 0,
+  importErrors: [],
+  importInfo: null,
+  letto: null,
+  selected: '',
+  range: '',
+  filtro: { workspace: '__all__', agent: '__all__', day: '', search: '', sort: 'usage' },
+  detail: { stato: 'idle' },
+  trend: { granularity: '', mode: '', index: null, step: null, compare: null, view: 'browser', cumulative: false, category: 'all' },
+  quick: false,
+  matchOpen: false,
+  matches: {},
+  matchWarnings: [],
+  settingsOpen: false,
+  feedback: '',
+  caricano: false,
+  inAttesa: false,
+  chiesto: false
+}
 // Piattaforma e modello sulle schede: mostrarli o no, in breve o per intero (models.js; nello storage del pannello).
 let prefModelli = { ...PREF_MODELLI }
 // L'elenco aperto sotto il tabellone: `fisso` l'ha aperto un clic (o un tocco), `sopra` il passaggio del mouse.
@@ -203,7 +230,7 @@ function disegna() {
   const ora = Date.now()
   // Se il file di stato è stato tolto, una vista che non ha più la sua scheda torna alla Overview. Se per un giro non si
   // legge, o non porta più il dato di nessuno, no: la vista resta e dice perché, e torna com'era quando torna lui.
-  const schede = V.schede(quadro, { revisione: rev.dati?.revisione || null, rows: rev.dati?.rows || [], filtro: rev.filtro })
+  const schede = V.schede(quadro, { revisione: rev.dati?.revisione || null, rows: rev.dati?.rows || [], filtro: rev.filtro, uso: uso.dati })
   if (quadro.fonti.motore.spento && !schede.some(([id]) => id === vista)) vista = 'panoramica'
   // Intanto la sua scheda resta, al suo posto: se no nessuna è selezionata, e Overlaps scivola dove stava Context.
   if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(4, 0, ['contesto', T.contesto.tab, 0, ''])
@@ -250,7 +277,25 @@ function disegna() {
     rispondiRuns: rev.rispondiRuns,
     feedbackRuns: rev.feedbackRuns
   }
-  metti($('vista'), VISTE[vista](q, ora, { ...scelte, ...statoRev, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  const statoUso = {
+    dati: uso.dati,
+    importi: uso.importi,
+    letto: uso.letto,
+    selected: uso.selected,
+    range: uso.range,
+    filtro: uso.filtro,
+    detail: uso.detail,
+    trend: uso.trend,
+    quick: uso.quick,
+    importErrors: uso.importErrors,
+    importInfo: uso.importInfo,
+    matchOpen: uso.matchOpen,
+    matches: uso.matches,
+    matchWarnings: uso.matchWarnings,
+    settingsOpen: uso.settingsOpen,
+    feedback: uso.feedback
+  }
+  metti($('vista'), VISTE[vista](q, ora, { ...scelte, ...statoRev, uso: statoUso, ...statoUso, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -376,6 +421,7 @@ async function carica(nome = 'regia.quadro') {
     disegna()
     lampeggia(quadro)
     if (vista === 'revisione' || vista === 'runs') void caricaRevisione(false)
+    if (vista === 'uso' && !uso.dati) void caricaUso(false)
   } catch (errore) {
     // Resta scritto nei log del plugin (`orca plugin logs`): un errore qui non deve passare in silenzio.
     console.error('[panel]', errore)
@@ -566,6 +612,176 @@ async function caricaDettaglioRuns(row, history = false, cursor = '') {
   disegna()
 }
 
+// ---------- Usage / Context Insights ----------
+
+function sessioneUso(key) {
+  if (!key) return null
+  const host = (uso.dati?.sessions || []).find((s) => s.key === key || s.sessionId === key)
+  if (host) return host
+  const imp = (uso.importi || []).find((p) => `local::${p.sessionId}` === key || p.sessionId === key)
+  if (imp) return { key: `local::${imp.sessionId}`, sessionId: imp.sessionId, agent: imp.agent, title: imp.title, workspaceName: imp.folder || '', hostId: 'local', createdAt: imp.createdAt, updatedAt: imp.updatedAt, totalTokens: imp.totals?.total || 0, messageCount: imp.messageCount || 0, source: 'local', parsed: imp }
+  return null
+}
+
+function parsedUsoSelezionato() {
+  if (!uso.selected) return null
+  const sel = sessioneUso(uso.selected)
+  if (uso.letto && (!sel || sel.sessionId === uso.letto.sessionId)) return uso.letto
+  return sel?.parsed || (uso.importi || []).find((p) => p.sessionId === sel?.sessionId) || null
+}
+
+function puntiTrendUso() {
+  const parsed = parsedUsoSelezionato()
+  if (!parsed) return []
+  const s = uso.dati?.settings || {}
+  const gran = uso.trend.granularity || s.granularitaTrend || 'step'
+  const mode = uso.trend.mode || s.modalitaTrend || 'total'
+  return serieTrend(parsed, gran, mode)
+}
+
+async function caricaUso(forza = false) {
+  if (uso.caricano) {
+    uso.inAttesa = uso.inAttesa || forza
+    return
+  }
+  uso.caricano = true
+  try {
+    const r = await api.plugin.request('regia.uso', forza ? { forza: true } : undefined)
+    if (r && typeof r === 'object') {
+      uso.dati = r
+      if (!uso.chiesto) {
+        uso.range = r.settings?.fasciaPredefinita || '7d'
+        uso.trend = { ...uso.trend, granularity: r.settings?.granularitaTrend || 'step', mode: r.settings?.modalitaTrend || 'total' }
+        uso.chiesto = true
+      }
+      disegna()
+    }
+  } catch (errore) {
+    console.error('[panel] uso', errore)
+  } finally {
+    uso.caricano = false
+    if (uso.inAttesa) {
+      const f = uso.inAttesa
+      uso.inAttesa = false
+      void caricaUso(f)
+    }
+  }
+}
+
+async function leggiSessioneUso() {
+  const sel = sessioneUso(uso.selected)
+  if (!sel) return
+  uso.detail = { stato: 'carico' }
+  uso.feedback = ''
+  disegna()
+  try {
+    const r = await api.plugin.request('regia.uso.sessione', {
+      sessionId: sel.sessionId,
+      agent: sel.agent,
+      createdAt: sel.createdAt ?? null,
+      updatedAt: sel.updatedAt ?? null,
+      hostId: sel.hostId || 'local'
+    })
+    if (uso.selected !== sel.key) return
+    if (r?.ok && r.session) {
+      uso.letto = r.session
+      uso.detail = { stato: 'pronto', source: r.source, fileLabel: r.fileLabel }
+      uso.trend = { ...uso.trend, index: null, step: null, compare: null }
+    } else {
+      uso.detail = { stato: 'errore', errore: r?.error || T.pannello.errorWord }
+    }
+  } catch (errore) {
+    if (uso.selected === sel.key) uso.detail = { stato: 'errore', errore: errore?.message || T.pannello.errorWord }
+  }
+  disegna()
+}
+
+async function importaUsoFiles(files) {
+  const list = [...(files || [])]
+  if (!list.length) return
+  uso.importErrors = []
+  if (nascosta) {
+    uso.importErrors = ['Imports are processed only while the panel is visible.']
+    disegna()
+    return
+  }
+  if (uso.importFiles + list.length > IMPORT_LIMITS.files) {
+    uso.importErrors = [`Too many files: at most ${IMPORT_LIMITS.files} files in total.`]
+    disegna()
+    return
+  }
+  const rows = []
+  for (const f of list) {
+    if (f.size > IMPORT_LIMITS.bytes) {
+      rows.push({ name: f.name, size: f.size, text: '' })
+      continue
+    }
+    try {
+      rows.push({ name: f.name, size: f.size, text: await f.text() })
+    } catch (e) {
+      rows.push({ name: f.name, size: f.size, text: '' })
+      uso.importErrors = [...uso.importErrors, `${f.name}: ${e?.message || e}`]
+    }
+  }
+  const parsed = parseImportFiles(rows)
+  if (!parsed.ok) {
+    uso.importErrors = [...uso.importErrors, ...(parsed.errors || [])]
+    disegna()
+    return
+  }
+  if (uso.importEvents + parsed.events > IMPORT_LIMITS.events) {
+    uso.importErrors = [`Too many events across imports: limit ${IMPORT_LIMITS.events}.`]
+    disegna()
+    return
+  }
+  uso.importi = [...uso.importi, ...parsed.sessions]
+  uso.importFiles += parsed.files
+  uso.importEvents += parsed.events
+  uso.importErrors = [...uso.importErrors, ...(parsed.errors || [])]
+  uso.importInfo = { files: uso.importFiles, events: uso.importEvents }
+  uso.feedback = T.uso.imported(parsed.files, parsed.events)
+  disegna()
+}
+
+async function matchUso() {
+  const sessions = []
+  for (const s of uso.dati?.sessions || []) {
+    if (!s.workspaceId && !s.workspaceName) sessions.push({ sessionId: s.sessionId, agent: s.agent, createdAt: s.createdAt, updatedAt: s.updatedAt })
+  }
+  for (const p of uso.importi || []) sessions.push({ sessionId: p.sessionId, agent: p.agent, createdAt: p.createdAt, updatedAt: p.updatedAt })
+  if (!sessions.length) {
+    uso.matchWarnings = [T.uso.matchNoLocalCodex]
+    disegna()
+    return
+  }
+  try {
+    const r = await api.plugin.request('regia.uso.match', { sessions })
+    uso.matches = r?.matches || {}
+    uso.matchWarnings = r?.warnings || []
+    uso.feedback = `Matched ${Object.keys(uso.matches).length} folder(s).`
+  } catch (errore) {
+    uso.matchWarnings = [errore?.message || T.pannello.errorWord]
+  }
+  disegna()
+}
+
+async function aggiornaImpostazioneUso(el) {
+  const key = el.dataset.usoSetting
+  if (!key) return
+  const value = el instanceof HTMLInputElement && el.type === 'checkbox' ? el.checked : el instanceof HTMLInputElement && el.type === 'number' ? Number(el.value) : el.value
+  try {
+    await api.settings?.set?.(key, value)
+  } catch (errore) {
+    uso.feedback = `Could not save setting: ${errore?.message || errore}`
+    disegna()
+    return
+  }
+  if (key === 'usageDefaultRange' && typeof value === 'string') uso.range = value
+  if (key === 'usageTrendGranularity' && typeof value === 'string') uso.trend = { ...uso.trend, granularity: value, index: null, step: null, compare: null }
+  if (key === 'usageTrendMode' && typeof value === 'string') uso.trend = { ...uso.trend, mode: value }
+  await caricaUso(true)
+}
+
 /**
  * Gli esiti di questo pannello che valgono ancora: la voce aspetta ancora una risposta, la sua domanda è la
  * stessa (stesso evento), e il worker non la sa già inviata (allora vale la sua, in `q.scelte`). Uno «in
@@ -641,8 +857,10 @@ async function scegli(d) {
   const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
   scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
   disegna()
-  // Una domanda cambiata: si rilegge subito la coda, così la carta mostra quella nuova.
+  // Una domanda cambiata: si rilegge subito la coda, così la carta mostra quella nuova. Una scelta inviata:
+  // il worker l'ha già tolta dalla coda locale, e si ridisegna subito senza aspettare il giro successivo.
   if (stato === 'cambiata') void carica('regia.aggiorna')
+  else if (stato === 'inviata') void carica()
 }
 
 document.addEventListener('click', async (evento) => {
@@ -684,6 +902,7 @@ document.addEventListener('click', async (evento) => {
     el.disabled = true
     await carica('regia.aggiorna')
     await caricaRevisione(true)
+    await caricaUso(true)
     el.disabled = false
   } else if (d.vista) {
     vista = d.vista in VISTE ? d.vista : 'panoramica'
@@ -695,6 +914,8 @@ document.addEventListener('click', async (evento) => {
         rev.runsFiltro = { ...rev.runsFiltro, status: d.runsFiltroStato, ...(d.runsFiltroStato === 'completed' ? { storico: true } : {}) }
       } else rev.runsFiltro = { ...rev.runsFiltro, status: '' }
       if (!rev.dati) void caricaRevisione()
+    } else if (vista === 'uso') {
+      if (!uso.dati) void caricaUso(false)
     }
     if ('revTutto' in d) {
       rev.filtro = { host: '__all__', workspace: '__all__' }
@@ -815,6 +1036,101 @@ document.addEventListener('click', async (evento) => {
       rev.feedbackRuns = { ...rev.feedbackRuns, __globale: { stato: 'errore', testo: T.runs.resultFailed(errore?.message || T.pannello.errorWord) } }
     }
     disegna()
+  } else if ('usoRange' in d) {
+    uso.range = d.usoRange
+    disegna()
+  } else if ('usoGiorno' in d) {
+    uso.filtro = { ...uso.filtro, day: uso.filtro.day === d.usoGiorno ? '' : d.usoGiorno }
+    disegna()
+  } else if ('usoPulisciGiorno' in d) {
+    uso.filtro = { ...uso.filtro, day: '' }
+    disegna()
+  } else if ('usoSessione' in d) {
+    uso.selected = d.usoSessione
+    uso.letto = null
+    uso.detail = { stato: 'idle' }
+    uso.quick = false
+    uso.trend = { ...uso.trend, index: null, step: null, compare: null }
+    disegna()
+    $('vista')?.querySelector('.uso-dettaglio')?.scrollIntoView({ block: 'start', behavior: fermo ? 'auto' : 'smooth' })
+  } else if ('usoIndietro' in d) {
+    uso.selected = ''
+    uso.letto = null
+    uso.detail = { stato: 'idle' }
+    uso.quick = false
+    uso.trend = { ...uso.trend, index: null, step: null, compare: null }
+    disegna()
+  } else if ('usoLeggi' in d) {
+    await leggiSessioneUso()
+  } else if ('usoApriFile' in d) {
+    $('vista')?.querySelector('[data-uso-file]')?.click()
+  } else if ('usoPulisciImport' in d) {
+    uso.importi = []
+    uso.importFiles = 0
+    uso.importEvents = 0
+    uso.importErrors = []
+    uso.importInfo = null
+    uso.letto = null
+    uso.detail = { stato: 'idle' }
+    uso.matches = {}
+    uso.matchWarnings = []
+    disegna()
+  } else if ('usoMatchApri' in d) {
+    uso.matchOpen = !uso.matchOpen
+    disegna()
+  } else if ('usoMatch' in d) {
+    await matchUso()
+  } else if ('usoMatchPulisci' in d) {
+    uso.matches = {}
+    uso.matchWarnings = []
+    disegna()
+  } else if ('usoQuick' in d) {
+    uso.quick = !uso.quick
+    disegna()
+  } else if ('usoTrendGran' in d) {
+    uso.trend = { ...uso.trend, granularity: d.usoTrendGran, index: null, step: null, compare: null }
+    disegna()
+  } else if ('usoTrendMode' in d) {
+    uso.trend = { ...uso.trend, mode: d.usoTrendMode }
+    disegna()
+  } else if ('usoView' in d) {
+    uso.trend = { ...uso.trend, view: d.usoView }
+    disegna()
+  } else if ('usoNav' in d) {
+    const points = puntiTrendUso()
+    if (points.length) {
+      const current = Number.isInteger(uso.trend.index) ? uso.trend.index : points.length - 1
+      const next = d.usoNav === 'prev' ? current - 1 : current + 1
+      uso.trend = { ...uso.trend, index: Math.max(0, Math.min(points.length - 1, next)), step: null }
+      disegna()
+    }
+  } else if ('usoCumulative' in d) {
+    uso.trend = { ...uso.trend, cumulative: !uso.trend.cumulative }
+    disegna()
+  } else if ('usoCat' in d) {
+    uso.trend = { ...uso.trend, category: d.usoCat }
+    disegna()
+  } else if ('usoStep' in d) {
+    const stepIndex = Number(d.usoStep)
+    if (Number.isInteger(stepIndex)) {
+      uso.trend = { ...uso.trend, step: stepIndex }
+      disegna()
+    }
+  } else if ('usoFleet' in d) {
+    const sid = d.usoFleet || ''
+    const found = (uso.dati?.sessions || []).find((s) => s.sessionId === sid) || (uso.importi || []).find((p) => p.sessionId === sid)
+    if (found) {
+      uso.selected = found.key || `local::${found.sessionId}`
+      uso.letto = null
+      uso.detail = { stato: 'idle' }
+      uso.quick = false
+      uso.trend = { ...uso.trend, index: null, step: null, compare: null }
+      disegna()
+      $('vista')?.querySelector('.uso-dettaglio')?.scrollIntoView({ block: 'start', behavior: fermo ? 'auto' : 'smooth' })
+    } else {
+      uso.feedback = T.uso.noSessionForFleet(d.usoFleetName || sid)
+      disegna()
+    }
   } else if (d.vai) {
     vai(d.vai)
   } else if ('scegli' in d) {
@@ -949,12 +1265,65 @@ document.addEventListener('change', (evento) => {
   }
 })
 
+// Filtri, ricerca, puntatori del trend, impostazioni Usage e import manuali (solo qui nel pannello).
+document.addEventListener('change', async (evento) => {
+  const el = evento.target
+  if (!(el instanceof HTMLElement)) return
+  const d = el.dataset || {}
+  if ('usoFile' in d && el instanceof HTMLInputElement) {
+    await importaUsoFiles(el.files ? [...el.files] : [])
+    el.value = ''
+    return
+  }
+  if ('usoWorkspace' in d && el instanceof HTMLSelectElement) {
+    uso.filtro = { ...uso.filtro, workspace: el.value }
+    disegna()
+    return
+  }
+  if ('usoAgent' in d && el instanceof HTMLSelectElement) {
+    uso.filtro = { ...uso.filtro, agent: el.value }
+    disegna()
+    return
+  }
+  if ('usoSort' in d && el instanceof HTMLSelectElement) {
+    uso.filtro = { ...uso.filtro, sort: el.value }
+    disegna()
+    return
+  }
+  if ('usoSearch' in d && el instanceof HTMLInputElement) {
+    uso.filtro = { ...uso.filtro, search: el.value }
+    disegna()
+    return
+  }
+  if ('usoPoint' in d && el instanceof HTMLSelectElement) {
+    const idx = Number(el.value)
+    if (Number.isInteger(idx)) uso.trend = { ...uso.trend, index: idx, step: null }
+    disegna()
+    return
+  }
+  if ('usoCompare' in d && el instanceof HTMLSelectElement) {
+    uso.trend = { ...uso.trend, compare: el.value === '' ? null : Number(el.value) }
+    disegna()
+    return
+  }
+  if ('usoSetting' in d) {
+    await aggiornaImpostazioneUso(el)
+  }
+})
+
 // Da tastiera: i nodi del diagramma non sono <button>, quindi Invio e Spazio li premono qui.
 document.addEventListener('keydown', (evento) => {
   const campo = evento.target instanceof HTMLInputElement && 'runsQuery' in evento.target.dataset ? evento.target : null
   if (campo && evento.key === 'Enter') {
     evento.preventDefault()
     rev.runsFiltro = { ...rev.runsFiltro, query: campo.value }
+    disegna()
+    return
+  }
+  const campoUso = evento.target instanceof HTMLInputElement && 'usoSearch' in evento.target.dataset ? evento.target : null
+  if (campoUso && evento.key === 'Enter') {
+    evento.preventDefault()
+    uso.filtro = { ...uso.filtro, search: campoUso.value }
     disegna()
     return
   }
@@ -1031,6 +1400,10 @@ api.plugin.on('regia.revisione.cambiato', () => {
   if (nascosta) arretrato = true
   else void caricaRevisione(false)
 })
+api.plugin.on('regia.uso.cambiato', () => {
+  if (nascosta) arretrato = true
+  else if (vista === 'uso' || uso.dati) void caricaUso(false)
+})
 
 // Come nella prova 2: l'orologio in fondo. Il segno di chi lavora che gira (/ - \ |) lo fa il CSS (`.gira`), e
 // con prefers-reduced-motion resta fermo.
@@ -1060,6 +1433,9 @@ function avviaTimer() {
     setInterval(() => {
       if (!nascosta && quadro) void caricaRevisione(false)
     }, 15_000),
+    setInterval(() => {
+      if (!nascosta && (vista === 'uso' || uso.dati)) void caricaUso(false)
+    }, 6_500),
     setInterval(disegna, 30_000)
   ]
 }
@@ -1077,6 +1453,7 @@ function cambiaVisibilita() {
     arretrato = false
     void carica()
     void caricaRevisione(false)
+    if (uso.dati) void caricaUso(false)
   } else disegna()
 }
 document.addEventListener('visibilitychange', cambiaVisibilita)

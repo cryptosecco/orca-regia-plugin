@@ -204,6 +204,8 @@ export type Dipendenze = {
   vero: (percorso: string) => Promise<string>
   /** I byte di un file normale, al massimo `massimo`: uno più grande è un errore e non viene letto. */
   leggiByte: (percorso: string, massimo: number) => Promise<Uint8Array>
+  /** I primi `massimo` byte di un file normale, anche se il file è più grande (per la testa di un log Codex). */
+  leggiTesta?: (percorso: string, massimo: number) => Promise<Uint8Array>
   dopo: (ms: number, fn: () => void) => { annulla: () => void }
   /**
    * Tiene d'occhio una cartella (non quelle dentro): `cambia` riceve il nome di quello che è cambiato,
@@ -298,6 +300,15 @@ export function dipendenzeVere(): Dipendenze {
         const s = await f.stat()
         if (!s.isFile() || s.size > massimo) throw new Error('file too large or not a regular file')
         const { bytesRead, buffer } = await f.read(Buffer.alloc(s.size), 0, s.size, 0)
+        return buffer.subarray(0, bytesRead)
+      } finally {
+        await f.close()
+      }
+    },
+    leggiTesta: async (percorso, massimo) => {
+      const f = await open(percorso, 'r')
+      try {
+        const { bytesRead, buffer } = await f.read(Buffer.alloc(massimo), 0, massimo, 0)
         return buffer.subarray(0, bytesRead)
       } finally {
         await f.close()

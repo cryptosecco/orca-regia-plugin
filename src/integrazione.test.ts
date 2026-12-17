@@ -299,3 +299,25 @@ test('a silent paired server degrades per host: local Review/Runs still load and
   assert.ok(q.warnings.some((w: string) => w.includes('hub')))
   assert.ok(q.rows.some((r: any) => r.title === 'Rotate key' && r.host === 'local'))
 })
+
+test('Usage worker handlers read history summaries, reject bad local reads and return empty matches safely', async () => {
+  const fx = fixture()
+  const { worker, host } = await monta(fx, { usageInputUsdPerM: 2, usageOutputUsdPerM: 10 })
+  host.respond('workspace.list', { workspaces: [{ id: 'wt_alpha', kind: 'worktree', name: 'alpha', path: '/repo/alpha', branch: 'main', hostId: 'local' }], truncated: false })
+  host.respond('agent.listSessions', {
+    sessions: [
+      { sessionId: 'c0000000-0000-4000-8000-000000000001', agent: 'codex', title: 'History session', workspaceId: 'wt_alpha', hostId: 'local', branch: 'main', createdAt: NOW - 5000, updatedAt: NOW - 1000, messageCount: 2, totalTokens: 1234, running: false }
+    ],
+    truncated: false
+  })
+  const q = await worker.request('regia.uso', { forza: true })
+  assert.equal(q.history.available, true)
+  assert.equal(q.sessions.length, 1)
+  assert.equal(q.sessions[0].title, 'History session')
+  assert.equal(q.sessions[0].workspaceName, 'alpha')
+  const bad = await worker.request('regia.uso.sessione', { sessionId: 'not-a-uuid', agent: 'codex' })
+  assert.equal(bad.ok, false)
+  const m = await worker.request('regia.uso.match', { sessions: [] })
+  assert.equal(m.checked, 0)
+  assert.deepEqual(m.matches, {})
+})

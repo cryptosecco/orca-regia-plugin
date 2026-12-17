@@ -6,10 +6,10 @@
 // `orchestration reply` o `orchestration send`.
 import { hashText } from './revisione'
 
-export const PLUGIN_VERSION = '0.10.0'
+export const PLUGIN_VERSION = '0.11.0'
 export const SUPPORTED_SCHEMA_VERSION = 1
-export const PLUGIN_ENGINES = '>=1.4.259'
-export const MIN_ORCA_VERSION = '1.4.259'
+export const PLUGIN_ENGINES = '>=1.4.299'
+export const MIN_ORCA_VERSION = '1.4.299'
 
 /** Un Run/工单 vecchio e chiuso diventa storia oltre questa età. */
 export const RUN_HISTORY_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000

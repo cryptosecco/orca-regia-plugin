@@ -2,7 +2,7 @@
 
 A control room for your [Orca](https://github.com/stablyai/orca) bots, in a panel of the right sidebar. It answers what is waiting on you, what is in the queue, who is working on what, how work flows between bots, workers and pull requests, which conversations wait for your review, and which orchestration Runs and tickets need a decision.
 
-This repository (`rengaryang/orca-regia-plugin`) is an MIT fork of [cryptosecco/orca-regia-plugin](https://github.com/cryptosecco/orca-regia-plugin) 0.9.5. Version 0.10.0 integrates the core capabilities of [rengaryang/orca-review-board](https://github.com/rengaryang/orca-review-board) v0.2.6 (MIT, same owner): a three-state Review board, the Run / ticket view, queue scanning with deduplicated notifications, and Doctor self-checks. Original MIT licensing and NOTICE are retained.
+This repository (`rengaryang/orca-regia-plugin`) is an MIT fork of [cryptosecco/orca-regia-plugin](https://github.com/cryptosecco/orca-regia-plugin) 0.9.5. Version 0.10.0 integrated the core capabilities of [rengaryang/orca-review-board](https://github.com/rengaryang/orca-review-board) v0.2.6 (MIT, same owner): a three-state Review board, the Run / ticket view, queue scanning with deduplicated notifications, and Doctor self-checks. Version 0.11.0 adds Usage / Context Insights, inspired by the behavior of [LeriusLei/orca-context](https://github.com/LeriusLei/orca-context) (GPL-3.0) and [dsh-context](https://github.com/bowenliang123/dsh-context): it is an independent MIT reimplementation for Regia and contains no GPL code. Original MIT licensing and NOTICE are retained.
 
 It is read-only by default. It sends only on explicit clicks: a queue choice when you enable **Send choices to** (with nobody picked, a click only copies the answer and opens the chat), a Review quick reply (`agent send`), a Run message reply (`orchestration reply`), or asking a Run's Router to reassess. It never answers an item by itself and never presses a permission for you. Other clicks take Orca to a chat, a terminal or a workspace.
 
@@ -21,6 +21,7 @@ The pictures on this page are mock-ups: the panel itself, on invented bots and p
 | **Context** | Only with a state file that carries it (see "The optional state file"): bots and agents together, fullest context window first, with marks at 60% and 80%. Those the file has no number for are listed at the bottom with a dash. |
 | **Review** | Conversations waiting on your review, in progress, and completed (hidden by default). A finished turn stays in Waiting on my review until you confirm, reopen or reply; viewing or expanding never clears it. Bot chats complete on their own unless they need a decision, and delegated subtasks report to their Bot/coordinator instead of cluttering your queue. Filter by host and workspace; cards show agent, title, workspace, last reply preview and time, with details, reply, open, confirm and reopen actions. |
 | **Runs** | Orchestration Runs and tickets: blocked, failed, overdue review dates (`复查：YYYY-MM-DD`), unanswered question/escalation messages, and Runs without a Router. Clickable badges filter pending/Run/blocked/failed/overdue/completed/active views; search by title/spec/result/message; filter by host, workspace, project, agent and status; group by Run, project, workspace or agent. Details page through `worker-read` execution history. Historical and lost items (no live worker, execution window ended for more than 60 minutes) are archived automatically; "Clean history" persists a dismissal. |
+| **Usage** | Usage / Context Insights: last 7 days of tokens and estimated cost (independent scales), an 8-week daily activity heatmap, range/filter/search/sort, KPIs, unlinked-session grouping by agent with temporary Codex folder matching, session detail with an explicit **Read this session** / **Open local logs** step, usage and context breakdown, composition, Trend (steps/turns, Total/Change), Browser/DNA excerpts with comparison, Fleet live agents and recorded delegations, and a **Quick summary (/context)** button. |
 
 Above every view, a scoreboard counts the agents working now, then by provider (only providers with someone at work), and those waiting on you or failing. Hovering or pressing a number lists exactly those agents, and from there one click goes to the agent or to the Office already filtered. Providers are shown by the mark of the CLI the agent runs where the vendor's rules allow it (the `>_` of Codex, the mark of Grok CLI), and by a plain shape with the provider's name written next to it otherwise (Claude, Gemini). The name of the CLI is in the tooltip, and on top of an agent's card in the Office when its CLI has no mark of its own ("Claude Code", "Gemini CLI", "OpenCode"); when it is not known, or a provider's agents run more than one, the provider's name stays. See "CLI marks" below.
 
@@ -43,7 +44,7 @@ orca plugin install rengaryang/orca-regia-plugin --json
 
 Orca answers with what the plugin would be granted and a command to approve it. Read that list (it is the one below), then run the command it prints. To try it from a folder while you change it: `orca plugin dev load <folder> --json`.
 
-Needs Orca 1.4.259 or newer. English only, for now.
+Needs Orca 1.4.299 or newer. English only, for now.
 
 ## With a paired Orca server
 
@@ -72,6 +73,29 @@ The **colors** section of the **[ prefs ]** box, in the top bar, picks the panel
 - **High contrast**: black on white, or white on black when Orca is dark; text at 7:1 or more, for bright light.
 
 Text keeps a contrast of at least 4.5:1 (WCAG AA) in Orca, Terminal and High contrast, and in Terminal and High contrast the red, amber, green and blue of the states stay apart with the common colour blindnesses too. The pick is kept in the plugin's own storage, like the other preferences in that box; it is not a setting, so it adds nothing to what you approved.
+
+## Usage / Context Insights
+
+The **Usage** view explores session usage and context without uploading anything or calling a model. It has two clearly separated sources of data:
+
+- **Orca host history:** read with `agent.listSessions` (`history:read`; host API 1.9+ / Orca 1.4.299+), up to 200 summaries per query. If the list is truncated, other workspaces are scanned in batches (at most 30 workspaces, 4 at a time) and the panel says so. Host summaries carry titles, agent, workspace, branch, times, message count, total tokens and whether the session runs; they have no input/output or cache split. Their tokens are bucketed on the **last active day**. History is cached for 15 seconds; **Refresh** forces a new query, and the panel polls about every 6.5 seconds while visible.
+- **Local traces:** Codex and Claude logs are opened only when you click **Read this session** or **Open local logs**; nothing is read while you browse the list. Local usage is bucketed at **request time**. Cumulative tokens across a session are never shown as the current context window: the current context is a separate measurement from the latest recorded request or explicit snapshot.
+
+The overview shows last 7 days of billed tokens and estimated cost as two series with independent scales, an 8-week heatmap (click a day to filter), range today / 7 days / 30 days, workspace/agent/date filters, search, sorting by usage, context size or recent activity, and KPIs (tokens, estimated cost, cache hit rate, sessions, requests, tool calls). Sessions without a workspace are grouped by agent. **Find unlinked projects → Match folders** reads only the first 64 KiB of matching local Codex rollouts to find their working folder; matches are a temporary grouping key and can be cleared, and they never edit Orca's projects.
+
+Prices can be set in the manifest settings (or in the Usage settings box) as USD per million input and output tokens. Cost is estimated only for requests with known input and output and both rates above zero; unknown values stay `—`. Cached input and cache writes are counted as input, and discounts or mixed models can change the real bill.
+
+### Session detail
+
+**Read this session** is an explicit local-file action. For a listed local Codex or Claude session with a UUID, the worker looks for a matching rollout under `~/.codex/sessions` near the recorded creation date, or an exact `<sessionId>.jsonl` under `~/.claude/projects`; it verifies the session id before returning anything. Going back to the list discards the local detail.
+
+The detail shows cached input, other input, cache write, output and reasoning tokens; cache hit rate; paired tool time; composition (explicit snapshot first, otherwise a character-distribution fallback marked estimated); current context window separately from cumulative usage; tool calls and results; file activity; command execution; recorded context changes; Trend with steps/turns and Total/Change; Browser and DNA views with category filters and two-point comparison; and a **Quick summary (/context)** button. Excerpts are capped at 3,000 characters (snapshot truncation protection). **Fleet & delegations** reuses Regia's live Overview/Office data and adds recorded delegations with timestamps; clicking a member opens its session detail when one matches.
+
+**Open local logs** accepts uncompressed JSON / JSONL (Codex, Claude, DSH events and Captain trace fields) and processes the files only in the visible panel. Limits: at most 12 files, each at most 32 MiB, at most 60,000 events in total; **Clear imports** discards them. Local details are kept in panel memory only and are discarded when the panel closes; nothing is uploaded.
+
+### Privacy
+
+Titles, excerpts, commands and paths shown by Usage are masked best-effort for common credentials (API keys, GitHub/Slack tokens, JWTs, Bearer tokens, private-key blocks and credential key/value assignments) and personal home folder names (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`). The worker makes no network calls and no model calls. Titles can contain parts of prompts; check visible text before sharing.
 
 ## Review
 
@@ -103,7 +127,7 @@ All writes in Runs are explicit clicks: replying to a message (`orchestration re
 
 It is a full-access plugin (`trusted-worker`): part of it is Node code that runs with your user account. It has to be, because Orca's plugin API has no way to list bots, their items or the messages between agents; the plugin gets those by running Orca's own CLI (`orca`; on Linux `orca-ide`).
 
-It asks Orca for six capabilities:
+It asks Orca for seven capabilities:
 
 | Capability | Used for |
 |---|---|
@@ -111,8 +135,9 @@ It asks Orca for six capabilities:
 | `agent:read` | hearing when an agent's status changes. The CLI is read on the plugin's own timer, so an event does not start a read of its own |
 | `workspace:write` | the click: show a workspace, focus a terminal, show the right sidebar. Nothing else is written |
 | `notifications:show` | the desktop notification; a setting turns it off |
-| `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, which choices were already sent, `review-store-v1`, `review-runs-v1`, the Run cache preview, scan/doctor records and the selected Review host/workspace filter |
+| `storage:own` | remembering which waits you were already told about, which lanes you collapsed, which bot receives your choices, which paired servers you read, the colour template and how platform and model show, which choices were already sent (also used to hide locally answered Queue questions), `review-store-v1`, `review-runs-v1`, the Run cache preview, scan/doctor records and the selected Review host/workspace filter |
 | `settings:own` | reading the settings below |
+| `history:read` | reading Orca's Agent Session History summaries on this computer (`agent.listSessions`: title, agent, workspace, branch, times, message and token counts); never the conversation itself |
 
 ### What it reads
 
@@ -121,6 +146,7 @@ It asks Orca for six capabilities:
 - **Orca's own mascot pictures**, from the Orca app on your machine, for bots that use one. The plugin does not ship them.
 - **Orca's own list of the bots on your paired servers, only when `bot list` shows a bot that lives on one.** The CLI lists those bots without their picture, and the bot's folder is on the server. The Orca app on this computer keeps the list for its sidebar in its local storage (`Local Storage/leveldb` in Orca's data folder, entries named `orca.bots.pairedHostList…`). The plugin reads those files as bytes (only `NNNNNN.log` and `NNNNNN.ldb`, up to 8 MB each), keeps the entries with that name, and takes each bot's id, name and avatar from them. Nothing else in that storage is decoded or kept. With no bot on a paired server, the folder is never opened.
 - **`~/orca/sandbox/`, only if that folder exists**: the status files in `attive/` (only `*.json`, up to 64 kB each, links refused) and, when you open a finished run, its log in `registri/` (only a `.log` file named by that run's status file, up to 512 kB). See "The audit sandbox". If the folder is not there, nothing in it is read or watched.
+- **Usage history and local logs, on demand:** `agent.listSessions` summaries through Orca's host API; **Read this session** reads the matching local Codex rollout under `~/.codex/sessions` (near the creation date) or Claude file under `~/.claude/projects/<project>/<sessionId>.jsonl` after verifying the UUID session id, up to 32 MiB and 60,000 events; **Match folders** reads only the first 64 KiB of eligible Codex rollout headers. Manual imports are read only in the visible panel and never sent to the worker. Local log detail is not persisted.
 - **Nothing else.** In particular, no file of your projects.
 
 Messages between agents are read whole by the worker and cut to subject and first line before anything is shown or stored. Prompts, tool input and terminal previews are dropped.
@@ -129,7 +155,7 @@ Messages between agents are read whole by the worker and cut to subject and firs
 
 | Action | Command | When |
 |---|---|---|
-| Queue choice | `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -` | Only after you picked a bot (or "the bot that asked") in the Queue's **Send choices to** menu and clicked an option of a question |
+| Queue choice | `orca orchestration send --from regia --to bot:<id> [--item <number>] --type status --subject "Regia · choice · item <number>" --body-file -` | Only after you picked a bot (or "the bot that asked") in the Queue's **Send choices to** menu and clicked an option of a question. The body asks the bot to record the owner choice on the item (`Please record the owner choice on item <n>: <label>`) and tells it to use `orca bot item set`; plugins cannot answer an item for you |
 | Confirm / reopen / Clean | none (plugin storage only) | Explicit click in Review or Runs |
 | Review quick reply | `orca agent send --id orca_session_id:<id> --text <text>` | Explicit Send in a Review card; a closed Bot chat is reopened with `orca bot chats open --chat=<id> --bot=<name>` first |
 | Run message reply | `orca orchestration reply --id <msgId> --body <text> --full` | Explicit Send in a Run/ticket row |
@@ -171,6 +197,14 @@ Everything works with nothing set. Settings → Plugins → Regia:
 | **Include paired servers in Review and Runs** | on | Uses the selected Paired servers for Review and Runs reads as well. |
 | **Archive existing history as done on first run** | on | Quietly archives existing conversations as Done on first use so old history does not flood Review. |
 | **Workspaces to ignore in Review** | empty | Comma-separated workspace names Review should not track. |
+| **Usage default range** | last 7 days | Range shown when Usage opens: today, last 7 days or last 30 days. |
+| **Estimated USD per million input tokens** | 0 | Optional input rate for estimated Usage cost. 0 keeps cost unknown (`—`). |
+| **Estimated USD per million output tokens** | 0 | Optional output rate for estimated Usage cost. 0 keeps cost unknown (`—`). |
+| **Usage trend granularity** | step | Default Trend grouping: step or turn. |
+| **Usage trend mode** | total | Default Trend mode: cumulative Total or Change (delta). |
+| **Show Fleet in Usage** | on | Show live agents and recorded delegations with timestamps in Usage. |
+| **Usage tool order** | time | Tool call ordering in session detail: time, name or call count. |
+| **Usage file order** | recent | Touched-file ordering: recent activity, name or touch count. |
 
 ### Choices
 
@@ -179,7 +213,7 @@ In the Queue every option of a question is a button, one per line, with the reco
 The bot that receives your choices is picked in the Queue, in the **Send choices to** menu under "Decide now": nobody (the default), the bot that asked, or one of your bots. The pick is kept in the plugin's own storage; picking a bot sends nothing.
 
 - **Nobody picked (the default).** Nothing is sent. A click marks your choice on the card, copies the answer to the clipboard when the panel is allowed to ("Item 12: One more review round"), and opens the chat of the bot that asked, where you paste or write it.
-- **A bot picked.** A click sends your choice to that bot as a status message, once: the item, the question, the option with its exact label, the time. The plugin first reads the item again; if the question changed or the item no longer waits on you, nothing is sent and the card says so. While it goes out and afterwards the buttons of that question are off; the card shows "Sending…", then "✓ Sent to <bot> at 10:42", or "Not sent: <why>" and you can try again. A choice is remembered (in the plugin's storage) until the item stops waiting on you or asks something else, so a double click, a second panel or a restart never sends it twice. The card stays until the bot updates the item.
+- **A bot picked.** A click sends your choice to that bot as a status message, once: the item, the question, the option with its exact label, the time, and an explicit request to record the owner choice on the item (using `orca bot item set`), so the bot can clear Needs you. The plugin first reads the item again; if the question changed or the item no longer waits on you, nothing is sent and the card says so. A successful send immediately hides that item/question from the Queue, Decide now, waiting counts, status bar and notifications for that `item + question.eventId`, persisted in the plugin's storage across panel and worker restarts. The real Orca item stays in Overview, Office and Flows. A second click or a stale panel never sends it twice. The same `eventId` stays hidden while the bot has not updated Orca; a **new `question.eventId`** or an item that left `needs_you` and reopened shows again. For a multi-question item only the answered question group is hidden; unanswered questions remain visible. A small "Choice sent" record notes when the bot has not recorded the choice yet after five minutes, without counting it as waiting on you. Failure keeps the item visible with the error and allows retry.
 - **The bot that asked.** The same, but each choice goes to the bot whose item it is: a choice on Atlas's item to Atlas, one on Sage's item to Sage. Use it when several bots ask you things and each keeps its own items. With paired servers read, an item of a server goes to its bot on that server.
 - **Where the message lands.** A choice on the receiving bot's own item goes to the item's chat. When that chat belongs to a group of bots, which takes mail only from its members, it goes to the bot's Home chat instead, with the item's number in the subject and the body. A choice on another bot's item goes to the receiving bot's Home chat, with the owner named.
 - **Create bot cards.** When an item that waits on you mentions a Create bot card and has no options of its own, the Queue shows a note on it: Orca draws that card only in the bot's chat, so the note's button opens that bot in Orca, like the item's own link. The chat's title is a hint, not a promise: the card is in the chat the bot posted it from. The proposed bot's name is shown only when the text gives it with `--name` or in bold right after "proposed"; the note is found by its English words.
@@ -307,6 +341,9 @@ That agent shows 66%, in amber.
 - A bot that lives on a paired server shows the emoji or the mascot it has in Orca, as Orca's sidebar on this computer last saw it. A picture uploaded for it is a file on the server, which neither Orca's CLI nor its plugin API hands over: it is shown only when a bot on this computer has the very same upload (a bot you moved to the server keeps it); otherwise that bot shows its initials. If Orca's data folder is somewhere unusual, or a later Orca keeps that list differently, those bots get a drawn icon too.
 - Developed on macOS. The Windows and Linux support comes from contributors and is covered by tests that simulate those systems.
 - Tested on a real Windows 11 desktop (Orca 1.4.283, local) with 0.9.0: the CLI answers, the status bar and the panel load the bots. With 0.8.5 on the same Orca every CLI call failed, even with the CLI's full path set: so the worker there most likely still starts without `APPDATA`, and the fix is needed after 1.4.280 too.
+- Usage host history returns at most 200 sessions per query; truncated results trigger a bounded batch scan of up to 30 workspaces (4 at a time, at most 1,600 sessions merged) and say that history is truncated. Remote/SSH history, subagent transcripts and hidden conversations are not available from the host API.
+- Usage local session reading accepts UUID session ids only, files up to 32 MiB, and 60,000 events; manual import accepts at most 12 files, 32 MiB each and 60,000 events in total. Excerpts are capped at 3,000 characters. Custom roots and WSL paths may need a manual import.
+- Usage cost is an estimate from configured per-million rates and recorded input/output tokens; it is not a bill. Masking of credentials and home folder names is best effort.
 
 ## CLI marks
 
@@ -326,11 +363,14 @@ The name of the CLI, when it is known, is in the tooltip and the accessible labe
 ```sh
 orca plugin validate . --json
 orca plugin test . --json
+orca plugin check . --json
 ```
 
 `src/generic.test.ts` runs the plugin on invented data (`demo/demo.mjs`) with nothing configured, and checks what the worker reads, launches and calls. The bots, projects and people in that file are made up. `src/colors.test.ts` checks the colour templates: every token set, the contrast of their text, and their section of **[ prefs ]**.
 
 `src/revisione.test.ts` covers the three-state review machine (first-run archive, Bot auto-complete, blocked/waiting, delegation filtering, child handoff and quick-reply grace windows, reply-hash/jitter guards, confirm/reopen). `src/osa.test.ts` covers Run/ticket mapping, statuses, overdue review dates, lost archiving, cleanup, filters, scan items, the 250 KB cache preview, Doctor, and deduplicated notifications. `src/pannello.test.ts` checks Review/Runs pure HTML rendering and count consistency across host/workspace filters. `src/integrazione.test.ts` drives the worker over a fake CLI: persistence (`review-store-v1`, `review-runs-v1`), explicit actions, scans, Doctor and the status bar.
+
+`src/uso.test.ts` covers synthetic Codex/Claude/DSH/Captain parsing, usage aggregation, last-active-day vs request-time attribution, heatmap levels, rate-based estimated cost, unlinked folder matching, masking, local log verification/limits and 3,000-character excerpt caps without reading the real home directory. `src/usoWorker.test.ts` covers `agent.listSessions` caching, truncated workspace batch scanning, explicit local reads and folder matching. `src/pannello.test.ts` checks Usage overview/detail HTML, clickable controls and manual import limits.
 
 ## How it is made
 
@@ -348,8 +388,14 @@ orca plugin test . --json
 | `src/osaRaccolta.ts`, `src/osaDettaglio.ts`, `src/osaCache.ts` | Run CLI collection and mapping, Run detail/actions, 250 KB cache preview |
 | `src/osaNotifiche.ts`, `src/osaDoctor.ts` | deduplicated scan notifications; version/manifest/storage/host Doctor checks |
 | `src/revisioneWorker.ts` | worker-side Review/Runs subsystem: persistence, scans, Doctor, actions, status summary |
+| `src/scelteLocali.ts` | pure Queue choice resolution: hides answered items/questions from the queue and counts while keeping real Orca data for Overview/Office/Flows |
+| `src/uso.ts` | pure Usage model: usage normalization, cost estimation, daily attribution, heatmap, trend, composition, merging and unlinked grouping |
+| `src/usoLog.ts` | Codex/Claude/DSH/Captain log parsing, local log discovery and UUID verification, 64 KiB header folder matching |
+| `src/usoWorker.ts` | worker-side Usage subsystem: `agent.listSessions`, 15 s cache, workspace batch scan, on-demand local read and matching |
+| `src/usoPrivacy.ts` | best-effort credential and home folder masking, excerpt cap |
 | `panel/viste.js` | the views as pure functions: from the picture to HTML |
 | `panel/contesto.js` | the context windows: the ring, the two numbers in the scoreboard, the Context view |
+| `panel/uso.js`, `panel/usoImport.js`, `panel/usoPrivacy.js` | Usage overview/detail views, visible-panel manual import parser and limits, panel masking |
 | `panel/testi.js` | every text of the panel, in one table |
 | `panel/marchi/` | the CLI marks the panel ships, and the list of which provider has one |
 | `panel/regia.js`, `index.html`, `regia.css` | the page: asks for the picture, redraws what changed, runs the clicks |
@@ -358,7 +404,7 @@ No build step: Orca loads the TypeScript as it is written. Code comments and ide
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Original Regia © 2026 cryptosecco; fork maintained by rengaryang. The Review/Runs/scan/Doctor capabilities are adapted from rengaryang/orca-review-board v0.2.6 © 2026 ahang008 (MIT). Third-party marks: see [NOTICE](NOTICE.md).
+MIT. See [LICENSE](LICENSE). Original Regia © 2026 cryptosecco; fork maintained by rengaryang. The Review/Runs/scan/Doctor capabilities are adapted from rengaryang/orca-review-board v0.2.6 © 2026 ahang008 (MIT). Usage / Context Insights references the behavior of [LeriusLei/orca-context](https://github.com/LeriusLei/orca-context) (GPL-3.0) and [dsh-context](https://github.com/bowenliang123/dsh-context) but is an independent MIT reimplementation; no GPL code, comments or assets are included. Third-party marks: see [NOTICE](NOTICE.md).
 
 ---
 

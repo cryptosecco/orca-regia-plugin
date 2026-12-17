@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.11.0 — 2026-12-17
+
+Regia 0.11.0 adds Usage / Context Insights on top of the 0.10.0 Review, Runs and Health work. It is an independent MIT implementation; it references the behavior of LeriusLei/orca-context (GPL-3.0) and dsh-context without copying their code, comments or assets. Existing views, paired-server behavior, choices, colours and tests are retained.
+
+### New
+
+- **Usage / Context Insights view (`uso`).** New Usage tab fed by Orca's `agent.listSessions` (`history:read`, guarded with `host.has`) with a 200-session limit, truncation notice, 15-second cache, forced refresh and bounded batch scan of other workspaces (4 at a time, up to 30 workspaces). Host summaries are attributed to the last active day; local traces to request time, and the two rules are labelled separately. Cumulative tokens are shown separately from current context size.
+- **Overview.** Last 7 days of billed tokens and estimated cost as two series with independent scales, an 8-week activity heatmap with clickable day filtering, today/7d/30d range, workspace/agent/date filters, search, sort by usage/context/recent activity, KPIs (tokens, estimated cost, cache hit rate, sessions, requests, tool calls) and unlinked-session grouping by agent.
+- **Unlinked project matching.** **Find unlinked projects → Match folders** reads only the first 64 KiB of matching local Codex rollout headers to find their working folder. The result is a temporary grouping key that can be cleared and never edits Orca's projects.
+- **Explicit local session reading.** **Read this session** finds a matching Codex rollout under `~/.codex/sessions` near its creation date or a Claude file under `~/.claude/projects`, verifies the UUID session id and returns the parsed summary/excerpts. Back to list discards local detail. Codex and Claude logs support session metadata, model context, token usage and token counts, messages, reasoning, function/tool calls and outputs, task events and context changes.
+- **Manual local log import.** **Open local logs** accepts uncompressed JSON/JSONL (Codex, Claude, DSH events, Captain trace fields), processed only in the visible panel: at most 12 files, each at most 32 MiB, at most 60,000 events in total; clearable with **Clear imports**. Excerpts are capped at 3,000 characters.
+- **Context detail, Trend and Browser/DNA.** Usage breakdown (cached input, other input, cache write, output, reasoning), cache hit rate, paired tool time, composition (explicit snapshot first, character-distribution estimate fallback), context window, tool calls/results, file activity, command execution, context events, Trend with step/turn and Total/Change, Browser/DNA excerpts and category filters, two-point comparison, current/cumulative excerpt toggle, and a **Quick summary (/context)** button.
+- **Fleet & delegations.** Live agents reuse Regia's Overview/Office data; recorded delegations with timestamps come from loaded local logs. Clicking a member opens its session detail when available.
+- **Privacy.** Best-effort masking of common credentials and personal home folder names in displayed titles and excerpts. No network calls and no model calls; local details are not persisted.
+- **Estimated cost settings.** Configurable USD per million input and output tokens; only requests with known input and output and both rates above zero are billed, unknown stays `—`, estimates are marked. Cached input and cache writes count as input.
+- **New settings:** `usageDefaultRange`, `usageInputUsdPerM`, `usageOutputUsdPerM`, `usageTrendGranularity`, `usageTrendMode`, `usageFleetVisible`, `usageToolOrder`, `usageFileOrder`. Manifest capability `history:read` added; `engines.orca` raised to `>=1.4.299`; version bumped to 0.11.0.
+
+### Fixed
+
+- **Queue choices now clear immediately.** After a successful choice sent with a bot selected, the item/question (`item + question.eventId`) is treated as resolved locally at once: it leaves the Queue, Decide now, waiting counts, status bar and notifications, and the resolution persists in plugin storage across panel and worker restarts. The real Orca item remains visible in Overview, Office and Flows. The same eventId stays hidden while the bot has not updated Orca; a new question eventId (or an item that left Needs you and reopened) shows again. Multi-question items hide only the answered question group; paired-server and group-chat behaviour and duplicate-send protection are preserved. Failed sends keep the item visible with the error and retry; with no bot selected the copy-and-open behavior is unchanged.
+- **Clearer bot request.** The status message now says `Please record the owner choice on item <n>: <label>` and asks the bot to record it with `orca bot item set` (or its usual update), so the bot can clear Needs you; the plugin never forges an owner answer.
+- **Choice-sent record.** A lightweight note keeps the chosen time and shows "Bot has not recorded this choice yet" after five minutes, without counting it as waiting on you.
+
 ## 0.10.0 — 2026-12-17
 
 Regia 0.10.0 is a fork of `cryptosecco/orca-regia-plugin` 0.9.5 (MIT), maintained at `rengaryang/orca-regia-plugin`. It keeps every existing Regia view, test, paired-server read, choice-sending behaviour and colour preference, and integrates the core capabilities of `rengaryang/orca-review-board` v0.2.6 (MIT, same owner). New settings were added to the manifest; existing capabilities are unchanged.

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "regia",
   "name": "Regia",
-  "version": "0.10.0",
-  "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests, plus a three-state Review board for conversations and a Runs & tickets view with queue scanning and Doctor checks. An optional state file adds context window use. Read-only unless you click a specific action (a queue choice, a reply, confirming a card, or asking a Run's Router to reassess). Paired Orca servers stay off until you turn them on.",
+  "version": "0.11.0",
+  "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests, plus a three-state Review board for conversations, a Runs & tickets view with queue scanning and Doctor checks, and Usage / Context Insights built from Orca session history and local Codex/Claude logs opened on demand. An optional state file adds context window use. Read-only unless you click a specific action (a queue choice, a reply, confirming a card, or asking a Run's Router to reassess). Paired Orca servers stay off until you turn them on.",
   "author": {
     "name": "cryptosecco"
   },
@@ -53,7 +53,7 @@
     }
   ],
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.299"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -270,6 +270,74 @@
         "type": "string",
         "default": "",
         "maxLength": 400
+      },
+      {
+        "key": "usageDefaultRange",
+        "title": "Usage default range",
+        "description": "The time range the Usage view shows when it opens: today, the last 7 days or the last 30 days.",
+        "type": "string",
+        "default": "7d",
+        "enum": ["today", "7d", "30d"],
+        "enumLabels": ["Today", "Last 7 days", "Last 30 days"]
+      },
+      {
+        "key": "usageInputUsdPerM",
+        "title": "Estimated USD per million input tokens",
+        "description": "Optional input token rate used to estimate Usage cost. Leave 0 to keep cost unknown (shown as —). Cached input is counted as input; discounts and mixed models can change the real bill.",
+        "type": "number",
+        "default": 0,
+        "minimum": 0
+      },
+      {
+        "key": "usageOutputUsdPerM",
+        "title": "Estimated USD per million output tokens",
+        "description": "Optional output token rate used to estimate Usage cost. Leave 0 to keep cost unknown (shown as —).",
+        "type": "number",
+        "default": 0,
+        "minimum": 0
+      },
+      {
+        "key": "usageTrendGranularity",
+        "title": "Usage trend granularity",
+        "description": "Whether the Trend chart groups recorded work by step or by turn by default.",
+        "type": "string",
+        "default": "step",
+        "enum": ["step", "turn"],
+        "enumLabels": ["Step", "Turn"]
+      },
+      {
+        "key": "usageTrendMode",
+        "title": "Usage trend mode",
+        "description": "Whether the Trend chart shows cumulative totals or the change per step/turn by default.",
+        "type": "string",
+        "default": "total",
+        "enum": ["total", "change"],
+        "enumLabels": ["Total", "Change (delta)"]
+      },
+      {
+        "key": "usageFleetVisible",
+        "title": "Show Fleet in Usage",
+        "description": "Show live agents and recorded delegations with their timestamps in the Usage view.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "usageToolOrder",
+        "title": "Usage tool order",
+        "description": "How tool calls are ordered in a session detail: by time, by name or by call count.",
+        "type": "string",
+        "default": "time",
+        "enum": ["time", "name", "count"],
+        "enumLabels": ["Time", "Name", "Call count"]
+      },
+      {
+        "key": "usageFileOrder",
+        "title": "Usage file order",
+        "description": "How touched files are ordered in a session detail: by recent activity, by name or by touch count.",
+        "type": "string",
+        "default": "recent",
+        "enum": ["recent", "name", "count"],
+        "enumLabels": ["Recent activity", "Name", "Touch count"]
       }
     ]
   },
@@ -291,6 +359,9 @@
     },
     {
       "kind": "notifications:show"
+    },
+    {
+      "kind": "history:read"
     }
   ]
 }
