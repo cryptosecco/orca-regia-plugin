@@ -1171,6 +1171,15 @@ button.fin:hover { background: var(--pan2); }
 .azioni { display: flex; flex-wrap: wrap; gap: 6px; }
 .tasto { border: 1px solid var(--riga); padding: 2px 7px; color: var(--testo2); font-size: 11px; }
 .tasto:hover { border-color: var(--menta); color: var(--testo); }
+.tasto.mini { padding: 1px 5px; font-size: 10px; }
+.tasto.pericolo { border-color: var(--rosso); color: var(--rosso); }
+.tasto.pericolo:hover { background: var(--rosso); color: var(--inchiostro); }
+.spawned-azioni { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.pulisci-figlio { margin-left: 4px; padding: 0 4px; line-height: 1.2; }
+.spawned-conferma, .runs-unbound-conferma { display: grid; gap: 5px; border: 1px solid var(--riga); background: var(--carta); padding: 6px 8px; margin-top: 6px; font-size: 11px; }
+.spawned-conferma p, .runs-unbound-conferma p { margin: 0; }
+.unbound-opzione { display: grid; gap: 3px; padding-top: 5px; border-top: 1px solid var(--riga); }
+.unbound-opzione.pericolo p:first-child { color: var(--rosso); }
 .runs-riga.persa { opacity: 0.75; }
 .runs-stato { border: 1px solid var(--c, var(--riga)); color: var(--c, var(--testo2)); padding: 1px 6px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
 .runs-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; }

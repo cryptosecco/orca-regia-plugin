@@ -291,6 +291,120 @@ test('hostile text is escaped in Review and Runs, and the page never emits raw m
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
 })
 
+test('Bot card SPAWNED: Clean is offered only for finished agents, with confirm, feedback and hidden restore', () => {
+  const figlio = (over: Record<string, any> = {}) => ({
+    chiave: 't:term_a',
+    nome: 'Finished worker',
+    tipo: 'worker',
+    stato: 'finito',
+    agente: 'Claude Code',
+    terminale: 'term_a',
+    da: NOW - 60_000,
+    apri: { percorso: '/repo/alpha', terminale: 'term_a' },
+    ...over
+  })
+  const bot = {
+    id: 'a0000000-0000-4000-8000-000000000001',
+    nome: 'Atlas',
+    casa: 'atlas',
+    foto: null,
+    emoji: null,
+    fotoSua: null,
+    inPausa: false,
+    agente: 'Claude Code',
+    specialita: '',
+    sessione: null,
+    chat: [],
+    item: [],
+    worker: [],
+    automazioni: [],
+    figli: [
+      figlio(),
+      figlio({ chiave: 't:orca_session_id:c1', nome: 'Old chat', tipo: 'worker', terminale: 'orca_session_id:c1' }),
+      figlio({ chiave: 't:term_working', nome: 'Working now', tipo: 'worker', stato: 'lavoro', terminale: 'term_working' }),
+      figlio({ chiave: 't:term_waiting', nome: 'Waiting', tipo: 'worker', stato: 'aspetta', terminale: 'term_waiting' }),
+      figlio({ chiave: 's:1', nome: 'sub-agent 1', tipo: 'sub', stato: 'lavoro', terminale: null })
+    ],
+    subConclusi: null
+  }
+  const qBot = { ...q, bot: [bot] }
+  const html = V.panoramica(qBot, NOW, {})
+  assert.ok(html.includes('data-spawned-pulisci="1"'))
+  assert.ok(html.includes('Clean 2'))
+  assert.ok(html.includes('data-spawned-chiave="t:term_a"') && html.includes('data-spawned-chiave="t:orca_session_id:c1"'))
+  assert.equal(html.includes('data-spawned-chiave="t:term_working"'), false, 'working agents cannot be cleaned')
+  assert.equal(html.includes('data-spawned-chiave="t:term_waiting"'), false, 'waiting agents cannot be cleaned')
+  assert.equal(html.includes('data-spawned-chiave="s:1"'), false, 'Claude sub-agents have no Orca handle')
+
+  const conferma = V.panoramica(qBot, NOW, { spawnedConfirm: { bot: bot.id, server: '', chiavi: ['t:term_a'] } })
+  assert.ok(conferma.includes('data-spawned-conferma="1"') && conferma.includes('data-spawned-annulla="1"'))
+  assert.ok(conferma.includes(V.e(T.bot.cleanConfirm(1))))
+  assert.ok(conferma.includes('Orca chat tabs can only be closed in Orca'))
+
+  const feedback = V.panoramica(qBot, NOW, { spawnedFeedback: { [`${''}:${bot.id}`]: { stato: 'ok', testo: 'Cleaned 1 in Orca; hidden 1 in Regia.' } } })
+  assert.ok(feedback.includes('✓ Cleaned 1 in Orca'), 'feedback is rendered')
+
+  const conNascosti = V.panoramica({ ...q, bot: [{ ...bot, figli: [], figliNascosti: 2 }] }, NOW, {})
+  assert.ok(conNascosti.includes('data-spawned-ripristina="1"') && conNascosti.includes('2 hidden · restore'))
+})
+
+test('Runs view: run_unbound offers Hide in Regia and Clean in Orca with honest global-reset counts', () => {
+  const unboundId = 'runcard::local::run_unbound::run'
+  const unboundRow = row({
+    id: unboundId,
+    key: 'local:run_unbound:run',
+    kind: 'run',
+    runId: 'run_unbound',
+    runName: 'Mail from terminals in no Run',
+    ticketStatus: 'no-router',
+    status: 'no-router',
+    section: 'attention',
+    title: 'Mail from terminals in no Run',
+    summary: 'Mail from terminals in no Run · 2 messages',
+    canReassess: false,
+    messages: [
+      { id: 'msg_u1', from: 'orca:items', to: 'orca_session_id:c1', subject: 'One', body: 'b1', type: 'status', createdAt: '', unread: false, replied: false },
+      { id: 'msg_u2', from: 'orca:items', to: 'orca_session_id:c1', subject: 'Two', body: 'b2', type: 'status', createdAt: '', unread: false, replied: false }
+    ]
+  })
+  // A real active Run (with a live worker in the fixture) never gets the unbound control.
+  const senzaUnbound = V.runs(q, NOW, stato())
+  assert.equal(senzaUnbound.includes('data-runs-unbound'), false)
+
+  const tutti = [...rows, unboundRow]
+  const html = V.runs(q, NOW, stato({ rows: tutti }))
+  assert.ok(html.includes('data-runs-unbound="1"'))
+  assert.ok(html.includes('Mail from terminals in no Run'))
+  // Group header and row both offer the control for run_unbound.
+  assert.ok(html.includes(`data-runs-host="local"`) && html.includes(`data-runs-run="run_unbound"`))
+  // Inline confirmation: two clearly distinct options with global reset warning and safe cancel.
+  const conferma = V.runs(
+    q,
+    NOW,
+    stato({ rows: tutti, unboundConfirm: { host: 'local', runId: 'run_unbound', rowId: unboundId, groupMessages: 2, totalMessages: 13 } })
+  )
+  assert.ok(conferma.includes('data-runs-unbound-azione="nascondi"') && conferma.includes('data-runs-unbound-azione="azzera"'))
+  assert.ok(conferma.includes('data-runs-unbound-annulla="1"'))
+  assert.ok(conferma.includes('Hide in Regia') && conferma.includes('Clean in Orca'))
+  assert.ok(conferma.includes('ALL 13 orchestration message(s)') && conferma.includes('not only these 2'))
+  assert.ok(conferma.includes('cannot be undone'))
+  // Detail also has the control.
+  const dettaglio = V.runs(
+    q,
+    NOW,
+    stato({
+      rows: tutti,
+      espansiRuns: [unboundId],
+      dettagliRuns: { [unboundId]: { stato: 'pronto', dati: { messages: unboundRow.messages, workers: [], spec: '', result: '', text: '', warnings: [] } } }
+    })
+  )
+  const corpoDettaglio = dettaglio.slice(dettaglio.indexOf('runs-dettaglio'))
+  assert.ok(corpoDettaglio.includes('data-runs-unbound="1"'))
+  // Global feedback stays visible even after the card disappears.
+  const dopo = V.runs(q, NOW, stato({ rows, feedbackRuns: { __unbound: { stato: 'ok', testo: 'Hidden 12 message(s) in Regia only.' } } }))
+  assert.ok(dopo.includes('Hidden 12 message(s) in Regia only.'))
+})
+
 // ---------- Usage / Context Insights panel ----------
 
 const USO_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'

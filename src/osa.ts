@@ -6,7 +6,7 @@
 // `orchestration reply` o `orchestration send`.
 import { hashText } from './revisione'
 
-export const PLUGIN_VERSION = '0.11.0'
+export const PLUGIN_VERSION = '0.12.0'
 export const SUPPORTED_SCHEMA_VERSION = 1
 export const PLUGIN_ENGINES = '>=1.4.299'
 export const MIN_ORCA_VERSION = '1.4.299'
@@ -282,6 +282,64 @@ export interface RunBoardSnapshot {
   currentProject?: string
   confirmedIds?: string[]
   dismissedIds?: string[]
+}
+
+/** Dove restano i messaggi nascosti localmente (nascondi in Regia): coppie host + message id. */
+export const RUNS_HIDDEN_KEY = 'runs.messages.hidden'
+const MASSIMO_MESSAGGI_NASCOSTI = 5000
+
+export interface RunMessageHidden {
+  host: string
+  id: string
+  hiddenAt: number
+}
+
+export function chiaveMessaggioNascosto(host: string, id: string): string {
+  return `${host}\u0000${id}`
+}
+
+export function normalizzaMessaggiNascosti(raw: unknown): RunMessageHidden[] {
+  if (!Array.isArray(raw)) return []
+  const fuori: RunMessageHidden[] = []
+  const visti = new Set<string>()
+  for (const x of raw) {
+    if (!x || typeof x !== 'object') continue
+    const r = x as Record<string, unknown>
+    const host = typeof r.host === 'string' ? r.host : ''
+    const id = typeof r.id === 'string' ? r.id.trim() : ''
+    if (!id || id.length > 200) continue
+    const sig = chiaveMessaggioNascosto(host, id)
+    if (visti.has(sig)) continue
+    visti.add(sig)
+    fuori.push({ host, id, hiddenAt: typeof r.hiddenAt === 'number' && Number.isFinite(r.hiddenAt) ? r.hiddenAt : 0 })
+    if (fuori.length >= MASSIMO_MESSAGGI_NASCOSTI) break
+  }
+  return fuori
+}
+
+/** Un Run `run_unbound` senza compiti, worker né messaggi non è più un Run da mostrare. */
+export function isEmptyUnboundRun(run: Pick<RunView, 'runId' | 'tasks' | 'workers' | 'messages'>): boolean {
+  return run.runId === 'run_unbound' && run.tasks.length === 0 && run.workers.length === 0 && run.messages.length === 0
+}
+
+/** Toglie i messaggi nascosti localmente e lascia fuori i Run `run_unbound` rimasti vuoti. */
+export function filterHiddenRunMessages(runs: readonly RunView[], hidden: ReadonlySet<string>): RunView[] {
+  const fuori: RunView[] = []
+  for (const run of runs) {
+    const messages = hidden.size ? run.messages.filter((m) => !hidden.has(chiaveMessaggioNascosto(run.host, m.id))) : run.messages
+    const prossimo = messages === run.messages ? run : { ...run, messages }
+    if (isEmptyUnboundRun(prossimo)) continue
+    fuori.push(prossimo)
+  }
+  return fuori
+}
+
+/** Applica i messaggi nascosti a uno snapshot completo, ricalcolando stats e lasciando fuori i Run vuoti. */
+export function applyHiddenMessages(snapshot: RunBoardSnapshot, hidden: ReadonlySet<string>): RunBoardSnapshot {
+  const runs = filterHiddenRunMessages(snapshot.runs, hidden)
+  if (runs.length === snapshot.runs.length && runs.every((r, i) => r === snapshot.runs[i])) return snapshot
+  const { stats } = buildRunDescriptors(runs, snapshot.workspaces, snapshot.projects, snapshot.refreshedAt || Date.now())
+  return { ...snapshot, runs, stats }
 }
 
 export function emptyRunStats(): RunStats {
@@ -582,13 +640,16 @@ export function messageFingerprint(message: MessageView, reason = ''): string {
 }
 
 export function noRouterFingerprint(run: RunView, hasUnfinished: boolean, actionableMessages: number): string {
+  const ultimo = run.messages.length ? run.messages[run.messages.length - 1] : null
   return hashText(
     [
       run.handle || '',
       run.updatedAt,
       hasUnfinished ? 'unfinished' : 'settled',
       String(actionableMessages),
-      String(run.workers.filter((worker) => worker.liveness === 'live').length)
+      String(run.workers.filter((worker) => worker.liveness === 'live').length),
+      String(run.messages.length),
+      ultimo ? `${ultimo.id}:${ultimo.createdAt}` : ''
     ].join('\u0001')
   )
 }
@@ -799,13 +860,16 @@ export function buildRunDescriptors(
   }
   const descriptors: RunCardDescriptor[] = []
   const stats = emptyRunStats()
-  stats.totalRuns = runs.length
+  let totalRuns = 0
   const completedByRun = new Map<string, { label: string; count: number }>()
   const completedByProject = new Map<string, { label: string; count: number }>()
   const completedByWorkspace = new Map<string, { label: string; count: number }>()
   const completedByAgent = new Map<string, { label: string; count: number }>()
 
   for (const run of runs) {
+    const unbound = run.runId === 'run_unbound'
+    if (unbound && run.tasks.length === 0 && run.workers.length === 0 && run.messages.length === 0) continue
+    totalRuns += 1
     const runLoc = locOfRun(run, workspaces, projects)
     let actionableMessages = 0
     let runHasUnfinished = false
@@ -959,9 +1023,10 @@ export function buildRunDescriptors(
       })
     }
 
-    const noRouter = !(run.canReassess ?? Boolean(run.handle)) && (runHasUnfinished || actionableMessages > 0 || runHasLiveWorker)
+    const noRouter = unbound ? true : !(run.canReassess ?? Boolean(run.handle)) && (runHasUnfinished || actionableMessages > 0 || runHasLiveWorker)
     if (noRouter) stats.noRouterRuns += 1
-    const noRouterHistorical = !runHasLiveWorker && isStale(run.updatedAt)
+    const noRouterHistorical = !unbound && !runHasLiveWorker && isStale(run.updatedAt)
+    const unboundPreview = `Mail from terminals in no Run · ${run.messages.length} message${run.messages.length === 1 ? '' : 's'}`
     descriptors.push({
       id: runNoRouterCardId(run.host, run.runId),
       host: run.host,
@@ -975,10 +1040,12 @@ export function buildRunDescriptors(
       agent: runLoc.agent,
       title: run.name,
       preview: noRouter
-        ? `Run has no Router${runHasUnfinished ? ' · unfinished tasks remain' : actionableMessages > 0 ? ` · ${actionableMessages} messages awaiting reply` : ''}`
+        ? unbound
+          ? unboundPreview
+          : `Run has no Router${runHasUnfinished ? ' · unfinished tasks remain' : actionableMessages > 0 ? ` · ${actionableMessages} messages awaiting reply` : ''}`
         : 'Run has its Router back',
       rawState: noRouter ? 'blocked' : 'done',
-      needsDecision: false,
+      needsDecision: noRouter,
       ticketStatus: 'no-router',
       status: 'no-router',
       updatedAt: run.updatedAt,
@@ -998,6 +1065,7 @@ export function buildRunDescriptors(
   stats.noRouterRuns = descriptors.filter(
     (descriptor) => descriptor.ticketStatus === 'no-router' && descriptor.desiredBucket === 'review' && !descriptor.historical
   ).length
+  stats.totalRuns = totalRuns
   stats.byRun = groupsFromMap(completedByRun)
   stats.byProject = groupsFromMap(completedByProject)
   stats.byWorkspace = groupsFromMap(completedByWorkspace)

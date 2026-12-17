@@ -894,6 +894,19 @@ const PESO_FIGLIO: Record<Figlio['stato'], number> = { aspetta: 0, errore: 1, la
 const STATO_FIGLIO: Record<string, Figlio['stato']> = { 'al lavoro': 'lavoro', 'aspetta te': 'aspetta', finito: 'finito', errore: 'errore' }
 
 /**
+ * Lo stato di un figlio di un bot: quello del suo agente, corretto dall'esito della consegna di orchestrazione
+ * quando c'è (fallita vale sempre; riuscita o in attesa di una risposta vale finché l'agente non si è rimesso
+ * al lavoro). Stessa regola usata da `figliDi` e dalla pulizia degli agenti finiti.
+ */
+export function statoFiglio(statoAgente: string, consegna?: Operaio): Figlio['stato'] {
+  const suo = STATO_FIGLIO[statoAgente] ?? 'fermo'
+  if (consegna?.stato === 'errore') return 'errore'
+  if (consegna?.stato === 'finito' && suo !== 'lavoro' && suo !== 'aspetta') return 'finito'
+  if (consegna?.stato === 'aspetta' && suo !== 'lavoro') return 'aspetta'
+  return suo
+}
+
+/**
  * Gli agenti avviati da un bot, da tre fonti: gli agenti nei terminali dei suoi spazi di lavoro (`bot work
  * list` e `worktree ps`; quelli con un compito sono worker di orchestrazione, e `orchestration worker-list`
  * dice se la consegna è fallita o riuscita) e i sub-agenti di Claude Code delle sue sessioni (dal Motore).
@@ -904,14 +917,8 @@ export function figliDi(bot: Bot, progetti: Progetto[], operai: Operaio[] = []):
   for (const s of bot.worker) {
     s.agenti.forEach((g, i) => {
       const consegna = g.terminale ? perTerminale.get(g.terminale) : undefined
-      const suo = STATO_FIGLIO[g.stato] ?? 'fermo'
-      // La consegna dice com'è andata: fallita vale sempre; riuscita, o in attesa di una risposta, vale finché
-      // l'agente nel terminale non si è rimesso al lavoro. Altrimenti vale lo stato dell'agente.
-      let stato = suo
-      if (consegna?.stato === 'errore') stato = 'errore'
-      else if (consegna?.stato === 'finito' && suo !== 'lavoro' && suo !== 'aspetta') stato = 'finito'
-      else if (consegna?.stato === 'aspetta' && suo !== 'lavoro') stato = 'aspetta'
-      figli.push({ chiave: `t:${g.terminale ?? `${s.percorso}#${i}`}`, nome: corto(g.titolo || s.nome, 60), tipo: g.worker || consegna ? 'worker' : 'agente', stato, agente: nomeAgente(g.tipo), ...suCosaGira(g), da: g.da, apri: { percorso: s.percorso, terminale: g.terminale, ...(s.server ? { server: s.server } : {}) } })
+      const stato = statoFiglio(g.stato, consegna)
+      figli.push({ chiave: `t:${g.terminale ?? `${s.percorso}#${i}`}`, nome: corto(g.titolo || s.nome, 60), tipo: g.worker || consegna ? 'worker' : 'agente', stato, agente: nomeAgente(g.tipo), ...suCosaGira(g), terminale: g.terminale, da: g.da, apri: { percorso: s.percorso, terminale: g.terminale, ...(s.server ? { server: s.server } : {}) } })
     })
   }
   // Le sessioni del bot, come le vede il Motore: ogni sub-agente al lavoro è un figlio.

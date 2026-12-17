@@ -36,7 +36,7 @@ function fixture() {
         agents: [{ orcaSessionId: CHAT_ID, paneKey: 'pane_1', state: 'done', prompt: 'Fix the build', stateStartedAt: NOW - 1000 }]
       }
     ],
-    runs: [{ id: RUN_ID, name: 'Fix auth', objective: 'Fix the auth flow', coordinator_handle: 'bot:Atlas', project: 'p1', updated_at: '2026-06-10 11:45:00' }],
+    runs: [{ id: RUN_ID, name: 'Fix auth', objective: 'Fix the auth flow', coordinator_handle: 'bot:Atlas', project: 'p1', updated_at: '2026-06-10 11:45:00' }] as any[],
     tasks: {
       [RUN_ID]: [
         { id: 't1', run_id: RUN_ID, task_title: 'Rotate key', status: 'blocked', spec: 'Rotate the key', result: 'Question: rotate now?', updated_at: '2026-06-10 11:30:00', dispatch_id: 'ctx_1' },
@@ -59,14 +59,33 @@ function fixture() {
         payload: JSON.stringify({ taskId: 't1', dispatchId: 'ctx_1' }),
         created_at: '2026-06-10 11:00:00'
       }
-    ],
+    ] as any[],
     workerRead: {
       source: 'transcript',
       transcript: { messages: [{ role: 'user', blocks: [{ type: 'text', text: 'Rotate the key' }] }, { role: 'assistant', blocks: [{ type: 'text', text: 'Waiting for the key.' }] }] },
       cursor: 'c1'
     },
     hubFail: false,
+    resetError: false,
     scripts: [] as string[][]
+  }
+}
+
+function aggiungiUnbound(fx: ReturnType<typeof fixture>, ids: string[]): void {
+  fx.runs.push({ id: 'run_unbound', objective: 'Mail from terminals in no Run', coordinator_handle: null, updated_at: '2026-06-10 11:46:00' })
+  for (const id of ids) {
+    fx.inbox.push({
+      id,
+      run_id: 'run_unbound',
+      type: 'status',
+      from_handle: 'orca:items',
+      to_handle: 'orca_session_id:c1',
+      subject: `Unbound ${id}`,
+      body: `Body ${id}`,
+      read: 1,
+      payload: null,
+      created_at: '2026-06-10 11:40:00'
+    })
   }
 }
 
@@ -88,19 +107,30 @@ function dipFinto(fx: ReturnType<typeof fixture>): { dip: Dipendenze; scritture:
         fx.scripts.push(argomenti)
         return JSON.stringify({ ok: true, result: { accepted: true, messageId: 'msg_new' } })
       }
+      if (chiave === 'orchestration reset --messages') {
+        scritture.push(argomenti)
+        fx.scripts.push(argomenti)
+        if (fx.resetError) return JSON.stringify({ ok: false, error: { code: 'permission_denied', message: 'reset denied' } })
+        const cleared = fx.inbox.length
+        fx.inbox = []
+        return JSON.stringify({ ok: true, result: { cleared } })
+      }
       const risposta = (result: unknown) => JSON.stringify({ ok: true, result })
       if (chiave === 'agent list') return risposta({ agents: fx.agents })
       if (chiave === 'agent read --id orca_session_id:' + CHAT_ID + ' --limit 100') return risposta({ entries: [{ kind: 'message', role: 'assistant', text: 'Full reply from the transcript.' }] })
       if (chiave === 'worktree ps --limit 200') return risposta({ worktrees: fx.worktrees })
       if (chiave === 'worktree ps --limit 300') return risposta({ worktrees: fx.worktrees })
-      if (chiave === 'orchestration inbox --limit 100 --full') return risposta({ messages: fx.inbox })
+      if (chiave === 'orchestration inbox --limit 100 --full' || chiave === 'orchestration inbox --limit 40 --full') return risposta({ messages: fx.inbox })
       if (chiave === 'orchestration inbox --limit 1000 --full --run ' + RUN_ID) return risposta({ messages: fx.inbox })
       if (chiave === 'orchestration worker-list --limit 100 --full') return risposta({ workers: [] })
       if (chiave === 'orchestration worker-list --run ' + RUN_ID + ' --limit 100 --full') return risposta({ workers: fx.runWorkers[RUN_ID] })
       if (chiave === 'orchestration run-list --limit 50 --full' || chiave === 'orchestration run-list --limit 40 --full') return risposta({ runs: fx.runs })
       if (chiave === 'orchestration run-list --limit 1 --full') return risposta({ runs: fx.runs.slice(0, 1) })
       if (chiave === 'orchestration run-show --id ' + RUN_ID + ' --full') return risposta({ run: fx.runs[0] })
+      if (chiave === 'orchestration run-show --id run_unbound --full') return risposta({ run: fx.runs.find((r) => r.id === 'run_unbound') })
       if (chiave === 'orchestration task-list --run ' + RUN_ID + ' --full') return risposta({ tasks: fx.tasks[RUN_ID] })
+      if (chiave === 'orchestration task-list --run run_unbound --full') return risposta({ tasks: [] })
+      if (chiave === 'orchestration worker-list --run run_unbound --limit 100 --full') return risposta({ workers: [] })
       if (chiave.startsWith('orchestration worker-read --dispatch ctx_1 --limit 32 --full')) return risposta(fx.workerRead)
       if (chiave.startsWith('orchestration worker-read --dispatch ctx_1 --limit 50 --full')) return risposta({ ...fx.workerRead, transcript: { messages: [{ role: 'assistant', blocks: [{ type: 'text', text: 'Older turn.' }] }] }, cursor: '' })
       if (chiave === 'orchestration worker-show --dispatch ctx_1 --full') return risposta({ worker: fx.runWorkers[RUN_ID][0] })
@@ -143,8 +173,14 @@ afterEach(async () => {
   attivo = undefined
 })
 
-async function monta(fx: ReturnType<typeof fixture>, settings: Record<string, any> = {}, storage: Record<string, any> = {}) {
+async function monta(
+  fx: ReturnType<typeof fixture>,
+  settings: Record<string, any> = {},
+  storage: Record<string, any> = {},
+  modifica?: (dip: ReturnType<typeof dipFinto>['dip'], scritture: string[][]) => void
+) {
   const { dip, scritture } = dipFinto(fx)
+  modifica?.(dip, scritture)
   const host = mockHost({
     results: {
       'workspace.list': { workspaces: [{ id: 'wt_alpha', name: 'alpha', path: '/repo/alpha', project: 'p1' }] },
@@ -221,7 +257,7 @@ test('review actions: confirm, reopen, reply (agent send), open, and full reply 
 test('run actions: reply, reassess, open, detail and clean write only on explicit clicks', async () => {
   const fx = fixture()
   const { worker, host, scritture } = await monta(fx)
-  const q = await worker.request('regia.runs', { forza: true })
+  const q = (await worker.request('regia.runs', { forza: true })) as any
   const taskRow = q.rows.find((r: any) => r.taskId === 't1')
   const msgRow = q.rows.find((r: any) => r.messageId === 'msg_q1')
   assert.ok(taskRow && msgRow)
@@ -320,4 +356,196 @@ test('Usage worker handlers read history summaries, reject bad local reads and r
   const m = await worker.request('regia.uso.match', { sessions: [] })
   assert.equal(m.checked, 0)
   assert.deepEqual(m.matches, {})
+})
+
+test('run_unbound: visible no-router card, counts and scan agree; Hide in Regia persists and new mail surfaces', async () => {
+  const fx = fixture()
+  aggiungiUnbound(fx, ['msg_u1', 'msg_u2'])
+  const { worker, host, scritture } = await monta(fx)
+  const q = await worker.request('regia.runs', { forza: true })
+  const row = q.rows.find((r: any) => r.runId === 'run_unbound')
+  assert.ok(row, 'run_unbound is shown as a no-router card')
+  assert.equal(row.ticketStatus, 'no-router')
+  assert.equal(row.section, 'attention')
+  assert.equal(row.messages.length, 2)
+  assert.equal(row.summary, 'Mail from terminals in no Run · 2 messages')
+  assert.equal(q.runs.stats.noRouterRuns, 1)
+  assert.equal(q.runs.stats.actionableMessages, 1, 'the real Run question is still counted separately')
+  assert.equal(scritture.length, 0)
+
+  const scan = (await worker.request('regia.runs.scansione', { motivo: 'manual', forza: true })) as any
+  assert.equal(scan.scan.summary.noRouter, 1)
+  assert.equal(scan.scan.summary.unanswered, 1)
+
+  // Counting is read-only and reads the live inbox.
+  const conta = (await worker.request('regia.runs.messaggi', { azione: 'conta', host: 'local', runId: 'run_unbound' })) as any
+  assert.equal(conta.ok, true)
+  assert.equal(conta.groupMessages, 2)
+  assert.equal(conta.totalMessages, fx.inbox.length)
+  assert.equal(scritture.length, 0)
+
+  // Hide in Regia: no Orca write; the card disappears and stats/scan follow the rendered rows.
+  const nascosto = (await worker.request('regia.runs.messaggi', { azione: 'nascondi', host: 'local', runId: 'run_unbound' })) as any
+  assert.equal(nascosto.ok, true)
+  assert.equal(nascosto.hidden, 2)
+  assert.equal(scritture.length, 0)
+  assert.equal(nascosto.quadro.rows.some((r: any) => r.runId === 'run_unbound'), false)
+  assert.equal(nascosto.quadro.runs.stats.noRouterRuns, 0)
+  assert.equal(nascosto.quadro.runs.stats.actionableMessages, 1)
+  assert.equal(nascosto.quadro.scan.summary.noRouter, 0)
+  assert.equal((host.data().storage['runs.messages.hidden'] as any[]).length, 2)
+  // The main Flows view reads the same storage and hides those message ids too, without touching Orca.
+  const principale = (await worker.request('regia.aggiorna')) as any
+  assert.equal(principale.messaggi.some((m: any) => m.id === 'msg_u1' || m.id === 'msg_u2'), false)
+  assert.equal(principale.messaggi.some((m: any) => m.id === 'msg_q1'), true)
+
+  // Reload: still hidden.
+  const salvato = structuredClone(host.data().storage)
+  await worker.deactivate()
+  const dopo = await monta(fx, {}, salvato)
+  const ricaricato = (await dopo.worker.request('regia.runs', { forza: true })) as any
+  assert.equal(ricaricato.rows.some((r: any) => r.runId === 'run_unbound'), false)
+  assert.equal(ricaricato.runs.stats.noRouterRuns, 0)
+
+  // A new message id surfaces the card again, showing only the new mail.
+  fx.inbox.push({
+    id: 'msg_u3',
+    run_id: 'run_unbound',
+    type: 'status',
+    from_handle: 'orca:items',
+    to_handle: 'orca_session_id:c1',
+    subject: 'New unbound',
+    body: 'new',
+    read: 1,
+    payload: null,
+    created_at: '2026-06-10 11:55:00'
+  })
+  const nuovo = (await dopo.worker.request('regia.runs', { forza: true })) as any
+  const riga = nuovo.rows.find((r: any) => r.runId === 'run_unbound')
+  assert.ok(riga)
+  assert.equal(riga.messages.length, 1)
+  assert.equal(riga.messages[0].id, 'msg_u3')
+  assert.equal(nuovo.runs.stats.noRouterRuns, 1)
+
+  // Only run_unbound may be cleaned here; active real Runs are rejected.
+  const rifiutato = (await dopo.worker.request('regia.runs.messaggi', { azione: 'azzera', host: 'local', runId: RUN_ID, conferma: true })) as any
+  assert.equal(rifiutato.ok, false)
+  assert.equal(dopo.scritture.length, 0)
+})
+
+test('Clean in Orca needs explicit confirmation, resets all messages, clears local dismissals and records, and keeps state on failure', async () => {
+  const fx = fixture()
+  aggiungiUnbound(fx, ['msg_u1', 'msg_u2'])
+  const { worker, host, scritture } = await monta(fx)
+  await worker.request('regia.runs', { forza: true })
+  const scan = (await worker.request('regia.runs.scansione', { motivo: 'manual', forza: true })) as any
+  assert.equal(scan.scan.summary.noRouter, 1)
+  // Hide first, so a successful reset must clear the local dismissals.
+  await worker.request('regia.runs.messaggi', { azione: 'nascondi', host: 'local', runId: 'run_unbound' })
+  assert.equal((host.data().storage['runs.messages.hidden'] as any[]).length, 2)
+
+  // Without explicit confirmation the reset never runs and local state stays unchanged.
+  const nonConfermato = (await worker.request('regia.runs.messaggi', { azione: 'azzera', host: 'local', runId: 'run_unbound' })) as any
+  assert.equal(nonConfermato.ok, false)
+  assert.equal(scritture.length, 0)
+  assert.equal((host.data().storage['runs.messages.hidden'] as any[]).length, 2)
+
+  const esito = (await worker.request('regia.runs.messaggi', { azione: 'azzera', host: 'local', runId: 'run_unbound', conferma: true })) as any
+  assert.equal(esito.ok, true)
+  assert.equal(scritture.length, 1)
+  assert.deepEqual(scritture[0], ['orchestration', 'reset', '--messages', '--json'])
+  assert.ok(esito.message.includes('ALL orchestration messages'))
+  assert.equal(esito.quadro.rows.some((r: any) => r.runId === 'run_unbound'), false)
+  assert.equal(esito.quadro.runs.stats.noRouterRuns, 0)
+  assert.equal(esito.quadro.runs.stats.actionableMessages, 0)
+  assert.equal(esito.quadro.scan.summary.noRouter, 0)
+  assert.equal(esito.quadro.scan.summary.unanswered, 0)
+  assert.equal(esito.quadro.scan.summary.blocked, 1)
+  assert.deepEqual(host.data().storage['runs.messages.hidden'], [])
+  const records = (host.data().storage['review-runs-v1'] as any).records
+  assert.equal(Object.keys(records).some((id) => id.startsWith('runcard::local::run_unbound::')), false)
+
+  // A failed reset keeps local state and does not claim success.
+  await worker.deactivate()
+  const fx2 = fixture()
+  aggiungiUnbound(fx2, ['msg_u1'])
+  fx2.resetError = true
+  const secondo = await monta(fx2)
+  await secondo.worker.request('regia.runs', { forza: true })
+  await secondo.worker.request('regia.runs.messaggi', { azione: 'nascondi', host: 'local', runId: 'run_unbound' })
+  const fallito = (await secondo.worker.request('regia.runs.messaggi', { azione: 'azzera', host: 'local', runId: 'run_unbound', conferma: true })) as any
+  assert.equal(fallito.ok, false)
+  assert.ok(fallito.message.includes('reset denied') && fallito.message.includes('Nothing was changed in Regia'), fallito.message)
+  assert.equal((secondo.host.data().storage['runs.messages.hidden'] as any[]).length, 1)
+  assert.ok(secondo.scritture.some((a) => a[1] === 'reset'))
+})
+
+test('Clean in Orca on a paired server carries --environment and leaves the other host untouched', async () => {
+  const fx = fixture()
+  aggiungiUnbound(fx, ['msg_local'])
+  const hub = {
+    runs: [{ id: 'run_unbound', objective: 'Mail from terminals in no Run', coordinator_handle: null, updated_at: '2026-06-10 11:46:00' }],
+    inbox: [
+      {
+        id: 'msg_hub',
+        run_id: 'run_unbound',
+        type: 'status',
+        from_handle: 'orca:items',
+        to_handle: 'orca_session_id:c1',
+        subject: 'Hub unbound',
+        body: 'hub',
+        read: 1,
+        payload: null,
+        created_at: '2026-06-10 11:40:00'
+      }
+    ]
+  }
+  const { worker, host, scritture } = await monta(fx, {}, { 'server.scelto': { via: '*', nome: '' } }, (dip, scritture) => {
+    const base = dip.lancia
+    dip.lancia = async (e, a, s) => {
+      const i = a.indexOf('--environment')
+      const server = i >= 0 ? a[i + 1] : ''
+      if (!server) {
+        if (a[0] === 'bot' && a[1] === 'list') {
+          const res = JSON.parse(await base(e, a, s))
+          res.result.bots = res.result.bots.map((b: any, n: number) => (n === 0 ? { ...b, server: { name: 'hub', on: 'hub' } } : b))
+          return JSON.stringify(res)
+        }
+        return base(e, a, s)
+      }
+      if (server !== 'hub') return base(e, a, s)
+      const key = a.filter((x, n) => x !== '--json' && n !== i && n !== i + 1).join(' ')
+      const risposta = (result: unknown) => JSON.stringify({ ok: true, result })
+      if (key === 'orchestration reset --messages') {
+        scritture.push(a)
+        hub.inbox = []
+        return risposta({ cleared: 1 })
+      }
+      if (key === 'orchestration run-list --limit 40 --full' || key === 'orchestration run-list --limit 50 --full') return risposta({ runs: hub.inbox.length ? hub.runs : [] })
+      if (key === 'orchestration inbox --limit 100 --full' || key === 'orchestration inbox --limit 40 --full') return risposta({ messages: hub.inbox })
+      if (key === 'orchestration task-list --run run_unbound --full') return risposta({ tasks: [] })
+      if (key === 'orchestration worker-list --run run_unbound --limit 100 --full') return risposta({ workers: [] })
+      if (key === 'orchestration worker-list --limit 100 --full' || key === 'orchestration worker-list') return risposta({ workers: [] })
+      if (key === 'worktree ps --limit 300') return risposta({ worktrees: [] })
+      if (key === 'project list') return risposta({ projects: [] })
+      if (key === 'terminal list --limit 10000') return risposta({ terminals: [] })
+      if (key === 'agent installed' || key === 'agent list') return risposta({ agents: [] })
+      if (key.startsWith('bot chats')) return risposta({ chats: [] })
+      return risposta({})
+    }
+  })
+  await worker.request('regia.aggiorna')
+  const q = (await worker.request('regia.runs', { forza: true })) as any
+  assert.equal(q.rows.filter((r: any) => r.runId === 'run_unbound').length, 2)
+  assert.equal(q.runs.stats.noRouterRuns, 2)
+  const esito = (await worker.request('regia.runs.messaggi', { azione: 'azzera', host: 'hub', runId: 'run_unbound', conferma: true })) as any
+  assert.equal(esito.ok, true)
+  assert.deepEqual(scritture, [['orchestration', 'reset', '--messages', '--environment', 'hub', '--json']])
+  const rimasti = esito.quadro.rows.filter((r: any) => r.runId === 'run_unbound')
+  assert.equal(rimasti.length, 1)
+  assert.equal(rimasti[0].host, 'local')
+  assert.equal(esito.quadro.runs.stats.noRouterRuns, 1)
+  const records = (host.data().storage['review-runs-v1'] as any).records
+  assert.equal(Object.keys(records).some((id) => id.startsWith('runcard::hub::run_unbound::')), false)
+  assert.ok(Object.keys(records).some((id) => id.startsWith('runcard::local::run_unbound::')))
 })
