@@ -450,6 +450,7 @@ export async function collectHostRuns(esegui: Esegui, host: BoardHost, options: 
   const candidates = includeHistory
     ? [...rawRuns]
     : rawRuns.filter((rawRun) => {
+        if (String(rawRun?.id || '') === 'run_unbound') return true
         const cached = cache?.details.get(detailKey(rawRun))
         if (cached?.active) return true
         const updatedMs = runUpdatedMs(rawRun)
@@ -457,6 +458,9 @@ export async function collectHostRuns(esegui: Esegui, host: BoardHost, options: 
       })
   const maxDetailedRuns = Math.max(1, Math.min(200, Math.trunc(options.maxDetailedRuns ?? DEFAULT_DETAIL_RUNS_PER_HOST)))
   candidates.sort((left, right) => {
+    const leftUnbound = String(left?.id || '') === 'run_unbound' ? 1 : 0
+    const rightUnbound = String(right?.id || '') === 'run_unbound' ? 1 : 0
+    if (leftUnbound !== rightUnbound) return rightUnbound - leftUnbound
     const leftActive = cache?.details.get(detailKey(left))?.active ? 1 : 0
     const rightActive = cache?.details.get(detailKey(right))?.active ? 1 : 0
     if (leftActive !== rightActive) return rightActive - leftActive

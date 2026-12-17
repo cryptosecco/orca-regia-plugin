@@ -49,6 +49,9 @@ const rev = {
   dettagliRuns: {},
   rispondiRuns: '',
   feedbackRuns: {},
+  spawnedConfirm: null,
+  spawnedFeedback: {},
+  unboundConfirm: null,
   caricano: false,
   inAttesa: null,
   chiesto: false
@@ -275,7 +278,10 @@ function disegna() {
     espansiRuns: rev.espansiRuns,
     dettagliRuns: rev.dettagliRuns,
     rispondiRuns: rev.rispondiRuns,
-    feedbackRuns: rev.feedbackRuns
+    feedbackRuns: rev.feedbackRuns,
+    spawnedConfirm: rev.spawnedConfirm,
+    spawnedFeedback: rev.spawnedFeedback,
+    unboundConfirm: rev.unboundConfirm
   }
   const statoUso = {
     dati: uso.dati,
@@ -863,6 +869,128 @@ async function scegli(d) {
   else if (stato === 'inviata') void carica()
 }
 
+// ---------- Pulizia esplicita: agenti finiti di un bot (SPAWNED) e mail di run_unbound ----------
+
+function botSpawnedDi(botId, server) {
+  return (quadro?.bot ?? []).find((b) => b.id === botId && (b.server?.via || '') === (server || '')) || null
+}
+
+function apriSpawnedConferma(d) {
+  const botId = d.spawnedBot
+  const server = d.spawnedServer || ''
+  const bot = botSpawnedDi(botId, server)
+  if (!bot) return
+  const chiavi = d.spawnedChiave ? [d.spawnedChiave] : (bot.figli || []).filter(V.figlioPulibile).map((f) => f.chiave)
+  const key = V.chiaveBotSpawned(bot)
+  if (!chiavi.length) {
+    rev.spawnedConfirm = null
+    rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: 'ok', testo: T.runs.cleaned(0) } }
+  } else {
+    rev.spawnedConfirm = { bot: botId, server, chiavi }
+  }
+  disegna()
+}
+
+async function eseguiSpawned() {
+  const c = rev.spawnedConfirm
+  if (!c) return
+  const key = `${c.server || ''}:${c.bot}`
+  rev.spawnedConfirm = null
+  rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: 'attesa', testo: T.bot.cleaning } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.spawned.pulisci', { botId: c.bot, server: c.server, chiavi: c.chiavi, conferma: true })
+    if (esito?.quadro) {
+      const prima = quadro
+      quadro = esito.quadro
+      animazioni(quadro)
+      muovi(prima, quadro)
+    }
+    const ok = Boolean(esito?.ok)
+    rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: ok ? 'ok' : 'errore', testo: esito?.message || (ok ? T.runs.cleaned(0) : T.pannello.errorWord) } }
+    if (!esito?.quadro) void carica()
+    void caricaRevisione(false)
+  } catch (errore) {
+    rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: 'errore', testo: T.bot.cleanFailed(errore?.message || T.pannello.errorWord) } }
+  }
+  disegna()
+}
+
+async function eseguiRipristinaSpawned(botId, server) {
+  const key = `${server || ''}:${botId}`
+  rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: 'attesa', testo: T.bot.restoring } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.spawned.ripristina', { botId, server: server || '' })
+    if (esito?.quadro) {
+      const prima = quadro
+      quadro = esito.quadro
+      animazioni(quadro)
+      muovi(prima, quadro)
+    }
+    rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: esito?.ok ? 'ok' : 'errore', testo: esito?.message || (esito?.ok ? T.bot.restored(esito?.restored || 0) : T.pannello.errorWord) } }
+  } catch (errore) {
+    rev.spawnedFeedback = { ...rev.spawnedFeedback, [key]: { stato: 'errore', testo: T.bot.cleanFailed(errore?.message || T.pannello.errorWord) } }
+  }
+  disegna()
+}
+
+async function apriUnbound(host, rowId) {
+  const runs = rev.dati?.runs?.runs ?? []
+  const run = runs.find((r) => r.host === host && r.runId === 'run_unbound')
+  const row = rigaRunsDi(rowId)
+  const groupMessages = run?.messages?.length ?? row?.messages?.length ?? 0
+  const totalMessages = runs.filter((r) => r.host === host).reduce((n, r) => n + (r.messages?.length || 0), 0)
+  rev.unboundConfirm = { host, runId: 'run_unbound', rowId: rowId || row?.id || '', groupMessages, totalMessages, loading: true }
+  rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: 'attesa', testo: T.runs.unboundCounting } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.runs.messaggi', { azione: 'conta', host, runId: 'run_unbound' })
+    const attuale = rev.unboundConfirm
+    if (!attuale || attuale.host !== host) return
+    if (esito?.ok) {
+      rev.unboundConfirm = {
+        ...attuale,
+        groupMessages: typeof esito.groupMessages === 'number' ? esito.groupMessages : attuale.groupMessages,
+        totalMessages: typeof esito.totalMessages === 'number' ? esito.totalMessages : attuale.totalMessages,
+        truncated: Boolean(esito.truncated),
+        loading: false
+      }
+      const { __unbound: _, ...resto } = rev.feedbackRuns
+      rev.feedbackRuns = resto
+    } else {
+      rev.unboundConfirm = { ...attuale, loading: false }
+      rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: 'errore', testo: esito?.message || T.pannello.errorWord } }
+    }
+  } catch (errore) {
+    if (rev.unboundConfirm && rev.unboundConfirm.host === host) rev.unboundConfirm = { ...rev.unboundConfirm, loading: false }
+    rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: 'errore', testo: T.runs.unboundFailed(errore?.message || T.pannello.errorWord) } }
+  }
+  disegna()
+}
+
+async function eseguiUnbound(azione) {
+  const c = rev.unboundConfirm
+  if (!c || (azione !== 'nascondi' && azione !== 'azzera')) return
+  rev.unboundConfirm = null
+  rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: 'attesa', testo: azione === 'azzera' ? T.runs.unboundCleaning : T.runs.unboundHiding } }
+  disegna()
+  try {
+    const esito = await api.plugin.request('regia.runs.messaggi', {
+      azione,
+      host: c.host,
+      runId: 'run_unbound',
+      ...(azione === 'azzera' ? { conferma: true } : {})
+    })
+    if (esito?.quadro) rev.dati = esito.quadro
+    const ok = Boolean(esito?.ok)
+    rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: ok ? 'ok' : 'errore', testo: esito?.message || (ok ? '' : T.pannello.errorWord) } }
+  } catch (errore) {
+    rev.feedbackRuns = { ...rev.feedbackRuns, __unbound: { stato: 'errore', testo: T.runs.unboundFailed(errore?.message || T.pannello.errorWord) } }
+  }
+  disegna()
+}
+
 document.addEventListener('click', async (evento) => {
   // Il lucchetto, la stanza Sandbox, «N in sandbox» e «N blocked» aprono la scheda di quella prova; un altro
   // clic sullo stesso, o la ✕, la chiude. Viene prima di tutto: un lucchetto può stare dentro un altro tasto.
@@ -891,7 +1019,25 @@ document.addEventListener('click', async (evento) => {
   if (!el) return
   const d = el.dataset
   nascondiFumetto()
-  if ('scelta' in d) {
+  if ('spawnedPulisci' in d) {
+    apriSpawnedConferma(d)
+  } else if ('spawnedConferma' in d) {
+    await eseguiSpawned()
+  } else if ('spawnedAnnulla' in d) {
+    rev.spawnedConfirm = null
+    disegna()
+  } else if ('spawnedRipristina' in d) {
+    await eseguiRipristinaSpawned(d.spawnedBot, d.spawnedServer || '')
+  } else if ('runsUnbound' in d) {
+    const row = d.runsId ? rigaRunsDi(d.runsId) : null
+    const host = d.runsHost || row?.host || rev.filtro?.host || 'local'
+    await apriUnbound(host, d.runsId || row?.id || '')
+  } else if ('runsUnboundAzione' in d) {
+    await eseguiUnbound(d.runsUnboundAzione)
+  } else if ('runsUnboundAnnulla' in d) {
+    rev.unboundConfirm = null
+    disegna()
+  } else if ('scelta' in d) {
     await scegli(d)
   } else if ('tab' in d) {
     // Un numero del tabellone: il clic (o il tocco) apre e fissa l'elenco dei suoi agenti, un altro lo chiude.

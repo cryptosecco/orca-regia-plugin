@@ -6,7 +6,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { eseguibileBuono, type Dipendenze, type MemoriaCli } from './fonti'
+import { argomentiAzzeraMessaggi, eseguibileBuono, type Dipendenze, type MemoriaCli } from './fonti'
 import { NOME_SERVER } from './norma'
 import { CHIAVI_REVISIONE, impostazioniRevisioneDa, intervalloScansioneMs, type Impostazioni, type ImpostazioniRevisione } from './opzioni'
 import {
@@ -26,6 +26,7 @@ import {
   RUN_HISTORY_MAX_AGE_MS,
   RUN_LOST_GRACE_MS,
   SUPPORTED_SCHEMA_VERSION,
+  applyHiddenMessages,
   buildRunDescriptors,
   buildRunRows,
   buildScanItems,
@@ -33,12 +34,16 @@ import {
   confirmRunCard,
   decisioniRun,
   emptyRunBoardSnapshot,
+  emptyRunStats,
   emptyRunStore,
+  filterHiddenRunMessages,
   filterRunSnapshotForQuery,
   isRunCardId,
+  normalizzaMessaggiNascosti,
   normalizeRunStore,
   reconcileRunCards,
   reopenRunCard,
+  RUNS_HIDDEN_KEY,
   runRowIsPending,
   runRowIsUrgent,
   runRowIsWorking,
@@ -46,6 +51,7 @@ import {
   runRowView,
   summarizeScanItems,
   workerWindowEnded,
+  chiaveMessaggioNascosto,
   type DoctorReport,
   type PersistedRunStore,
   type RunAction,
@@ -53,6 +59,9 @@ import {
   type RunCardDescriptor,
   type RunDetail,
   type RunRowView,
+  type RunMessageHidden,
+  type RunStats,
+  type RunView,
   type ScanItem,
   type ScanResult,
   type ScanSummary
@@ -69,6 +78,7 @@ import type {
   EsitoAzione,
   EsitoDoctor,
   EsitoRunsAzione,
+  EsitoRunsMessaggi,
   EsitoRunsPulizia,
   EsitoScansione,
   FiltroRevisione,
@@ -120,6 +130,7 @@ export interface RevisioneWorker {
   runsDettaglio(input: { host?: string; runId: string; taskId?: string; dispatchId?: string; messageId?: string; cursor?: string; history?: boolean }): Promise<RunDetail>
   runsAzione(action: RunAction): Promise<EsitoRunsAzione>
   pulisci(): Promise<EsitoRunsPulizia>
+  pulisciMessaggi(input: unknown): Promise<EsitoRunsMessaggi>
   scansione(input?: { motivo?: 'manual' | 'scheduled' | 'event' | 'startup'; forza?: boolean }): Promise<EsitoScansione>
   doctor(forza?: boolean): Promise<EsitoDoctor>
   riepilogo(): Promise<{ todo: number; urgent: number; working: number; review: number; runs: number }>
@@ -194,7 +205,8 @@ export function controllaArgomenti(argomenti: readonly string[]): void {
     (a === 'agent' && b === 'send') ||
     (a === 'bot' && b === 'chats' && args[2] === 'open') ||
     (a === 'orchestration' && b === 'reply') ||
-    (a === 'orchestration' && b === 'send' && args.includes('--type') && args.includes('question') && args.includes('Conditions may be ready, reassess'))
+    (a === 'orchestration' && b === 'send' && args.includes('--type') && args.includes('question') && args.includes('Conditions may be ready, reassess')) ||
+    (a === 'orchestration' && b === 'reset' && args.includes('--messages'))
   if (!letture && !scritture) throw new Error(`command not allowed: ${a} ${b || ''}`)
 }
 
@@ -210,8 +222,10 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
   let lastSessions: LiveSession[] = []
   let lastHosts: BoardHost[] = []
   let lastHostErrors = new Map<string, string>()
+  let lastRunFullRaw: RunBoardSnapshot = emptyRunBoardSnapshot()
   let lastRunFull: RunBoardSnapshot = emptyRunBoardSnapshot()
   let lastRunPreview: RunBoardSnapshot = emptyRunBoardSnapshot()
+  let runHidden: RunMessageHidden[] = []
   let lastRows: RunRowView[] = []
   let lastCards: ReviewCard[] = []
   let lastDescriptors: RunCardDescriptor[] = []
@@ -242,6 +256,7 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
       store = normalizeStore(await leggi(K_STORE, null))
       runStore = normalizeRunStore(await leggi(K_RUN_STORE, null))
       cachedRuns = migrateCache(await leggi(K_RUN_CACHE, null))
+      runHidden = normalizzaMessaggiNascosti(await leggi(RUNS_HIDDEN_KEY, null))
       const scan = await leggi<StoredScanRecord | null>(K_SCAN, null)
       scanRecord = scan && typeof scan === 'object' && scan.summary ? scan : null
       const doctor = await leggi<DoctorReport | null>(K_DOCTOR, null)
@@ -250,6 +265,7 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
       for (const [chiave, valore] of [
         [K_STORE, store],
         [K_RUN_STORE, runStore],
+        [RUNS_HIDDEN_KEY, runHidden],
         [K_SCAN, scanRecord],
         [K_DOCTOR, doctorRecord],
         [K_FILTER, filtro]
@@ -427,6 +443,75 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
     }
   }
 
+  function insiemeNascosti(): Set<string> {
+    return new Set(runHidden.map((r) => chiaveMessaggioNascosto(r.host, r.id)))
+  }
+
+  /** I Run visibili dopo i messaggi nascosti localmente, con i descrittori e le stats ricalcolati. */
+  function filtraRunsVisibili(raw: RunBoardSnapshot, now: number): { runs: RunView[]; descriptors: RunCardDescriptor[]; stats: RunStats } {
+    const runs = filterHiddenRunMessages(raw.runs, insiemeNascosti())
+    const { descriptors, stats } = buildRunDescriptors(runs, raw.workspaces, raw.projects, now, RUN_HISTORY_MAX_AGE_MS, RUN_LOST_GRACE_MS)
+    return { runs, descriptors, stats }
+  }
+
+  /** Ricostruisce lo snapshot e l'anteprima dai soli dati già letti, applicando le dismissioni locali. */
+  async function ricostruisciPreview(now: number, query?: string): Promise<void> {
+    const rawBase = lastRunFullRaw.runs.length || lastRunFullRaw.workspaces.length ? lastRunFullRaw : lastRunFull
+    const visibili = filtraRunsVisibili(rawBase, now)
+    lastDescriptors = visibili.descriptors
+    const decisioni = decisioniRun(runStore, visibili.descriptors)
+    const full: RunBoardSnapshot = {
+      ...rawBase,
+      runs: visibili.runs,
+      stats: visibili.stats,
+      refreshedAt: now,
+      confirmedIds: decisioni.confirmedIds,
+      dismissedIds: decisioni.dismissedIds
+    }
+    lastRunFull = full
+    const priorityRunIds = [
+      ...new Set(
+        visibili.descriptors
+          .filter((desc) => (desc.needsDecision || desc.desiredBucket === 'working') && !desc.historical)
+          .map((desc) => desc.runId)
+      )
+    ]
+    const base = query ? filterRunSnapshotForQuery(full, query) : full
+    const preview = cachePreview(base, priorityRunIds)
+    lastRunPreview = preview
+    cachedRuns = preview
+    await salva(K_RUN_CACHE, { version: 1, snapshot: preview })
+  }
+
+  /** Riallinea il riepilogo della scansione e le impronte di notifica a ciò che il pannello mostra adesso. */
+  async function aggiornaScanDaPreview(now: number): Promise<void> {
+    if (!scanRecord) return
+    const items = buildScanItems(lastRunPreview, now, runStore.records, RUN_HISTORY_MAX_AGE_MS, RUN_LOST_GRACE_MS, {
+      host: filtro.host,
+      workspace: filtro.workspace
+    })
+    scanRecord = { ...scanRecord, summary: summarizeScanItems(items) }
+    await salva(K_SCAN, scanRecord)
+    const salvate = await leggi<{ notified?: Record<string, string> } | null>(K_NOTIFY, null)
+    if (!salvate || !salvate.notified || typeof salvate.notified !== 'object') return
+    const notified: Record<string, string> = { ...salvate.notified }
+    const kinds: [string, ScanItem['kind']][] = [
+      ['blocked', 'blocked'],
+      ['unanswered', 'unanswered'],
+      ['overduePending', 'overdue-pending'],
+      ['failed', 'failed'],
+      ['noRouter', 'no-router']
+    ]
+    let changed = false
+    for (const [categoria, kind] of kinds) {
+      if (!items.some((item) => item.kind === kind) && notified[categoria]) {
+        notified[categoria] = ''
+        changed = true
+      }
+    }
+    if (changed) await salva(K_NOTIFY, { notified })
+  }
+
   async function aggiorna(input: { forza?: boolean; storico?: boolean; query?: string; filtro?: FiltroRevisione } = {}): Promise<RevisioneQuadro> {
     await caricaStato()
     const now = dip.adesso()
@@ -541,7 +626,10 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
       warnings.push('Run/ticket sources could not be read: showing the cached preview')
     }
 
-    const { descriptors, stats } = buildRunDescriptors(runs, workspaces, projects, now, RUN_HISTORY_MAX_AGE_MS, RUN_LOST_GRACE_MS)
+    const rawFull: RunBoardSnapshot = { runs, workspaces, projects, agents, stats: emptyRunStats(), more, warnings, refreshedAt: now }
+    lastRunFullRaw = rawFull
+    const visibili = filtraRunsVisibili(rawFull, now)
+    const { descriptors } = visibili
     lastDescriptors = descriptors
     const reconciledRuns = reconcileRunCards(runStore, descriptors, { now, bootstrapped: someRunsRead })
     runStore = reconciledRuns.store
@@ -549,14 +637,9 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
 
     const decisioni = decisioniRun(runStore, descriptors)
     const fullSnapshot: RunBoardSnapshot = {
-      runs,
-      workspaces,
-      projects,
-      agents,
-      stats,
-      more,
-      warnings,
-      refreshedAt: now,
+      ...rawFull,
+      runs: visibili.runs,
+      stats: visibili.stats,
       confirmedIds: decisioni.confirmedIds,
       dismissedIds: decisioni.dismissedIds
     }
@@ -819,14 +902,160 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
     }
     runStore = cleaned.store
     await salva(K_RUN_STORE, runStore)
-    if (scanRecord) {
-      const items = buildScanItems(lastRunPreview, now, runStore.records, RUN_HISTORY_MAX_AGE_MS, RUN_LOST_GRACE_MS, { host: filtro.host, workspace: filtro.workspace })
-      scanRecord = { ...scanRecord, summary: summarizeScanItems(items) }
-      await salva(K_SCAN, scanRecord)
-    }
+    await aggiornaScanDaPreview(now)
     const quadro = ricomponi()
     avvisaCambiato()
     return { ok: true, cleaned: cleaned.cleanedIds.length, message: `Cleaned ${cleaned.cleanedIds.length} item(s).`, quadro }
+  }
+
+  async function pulisciMessaggi(input: unknown): Promise<EsitoRunsMessaggi> {
+    await caricaStato()
+    if (lastLettura === -Infinity) await aggiorna({ forza: true }).catch(() => {})
+    const x = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+    const azione = x.azione === 'nascondi' || x.azione === 'azzera' || x.azione === 'conta' ? x.azione : ''
+    const hostKey = typeof x.host === 'string' && x.host ? x.host : LOCAL_HOST
+    const runId = x.runId === undefined || x.runId === null || x.runId === '' ? 'run_unbound' : String(x.runId)
+    if (!azione) return { ok: false, message: 'Unknown message cleanup action: nothing was changed.', quadro: lastQuadro ?? ricomponi() }
+    if (hostKey !== LOCAL_HOST && !NOME_SERVER.test(hostKey)) return { ok: false, message: 'Invalid host: nothing was changed.', quadro: lastQuadro ?? ricomponi() }
+    if (runId !== 'run_unbound') {
+      return { ok: false, message: 'Only mail from terminals in no Run (run_unbound) can be cleaned here; active Runs are untouched.', quadro: lastQuadro ?? ricomponi() }
+    }
+    const host =
+      lastHosts.find((h) => h.key === hostKey) ||
+      (hostKey === LOCAL_HOST ? { key: LOCAL_HOST, name: 'This computer', kind: 'local' as const, id: LOCAL_HOST, sshConnected: null } : null)
+    if (!host) return { ok: false, message: `Unknown host "${hostKey}": nothing was changed.`, quadro: lastQuadro ?? ricomponi() }
+
+    if (azione === 'conta') {
+      // Lettura fresca dell'inbox per dire quanti messaggi ci sono davvero, in tutto l'host e in questo gruppo.
+      try {
+        const { esegui } = await preparaEseguibile()
+        const env = host.kind === 'remote' ? ['--environment', host.key] : []
+        const inbox = await esegui(['orchestration', 'inbox', '--limit', '1000', '--full', ...env])
+        const messages: Record<string, any>[] = Array.isArray(inbox?.messages) ? inbox.messages : []
+        const groupMessages = messages.filter((m) => String(m?.run_id ?? m?.runId ?? '') === 'run_unbound').length
+        const truncated = messages.length >= 1000
+        return {
+          ok: true,
+          message: `${groupMessages} message(s) in this group; ${truncated ? 'at least ' : ''}${messages.length} orchestration message(s) on this host in total.`,
+          groupMessages,
+          totalMessages: messages.length,
+          ...(truncated ? { truncated: true } : {}),
+          quadro: lastQuadro ?? ricomponi()
+        }
+      } catch (e) {
+        const run = lastRunFullRaw.runs.find((r) => r.host === hostKey && r.runId === 'run_unbound')
+        const groupMessages = run?.messages.length ?? lastRunFull.runs.find((r) => r.host === hostKey && r.runId === 'run_unbound')?.messages.length ?? 0
+        const totalMessages = lastRunFullRaw.runs.filter((r) => r.host === hostKey).reduce((n, r) => n + r.messages.length, 0)
+        return {
+          ok: true,
+          message: `Could not read the inbox fresh (${messaggioErrore(e)}); counts come from the last read.`,
+          groupMessages,
+          totalMessages,
+          quadro: lastQuadro ?? ricomponi()
+        }
+      }
+    }
+
+    if (azione === 'nascondi') {
+      const run = lastRunFull.runs.find((r) => r.host === hostKey && r.runId === 'run_unbound')
+      const ids = run ? run.messages.map((m) => m.id).filter(Boolean) : []
+      if (!ids.length) return { ok: true, hidden: 0, message: 'No unbound messages to hide.', quadro: lastQuadro ?? ricomponi() }
+      const now = dip.adesso()
+      for (const id of ids) {
+        if (runHidden.some((r) => r.host === hostKey && r.id === id)) continue
+        runHidden.push({ host: hostKey, id, hiddenAt: now })
+      }
+      runHidden = normalizzaMessaggiNascosti(runHidden)
+      await salva(RUNS_HIDDEN_KEY, runHidden)
+      await ricostruisciPreview(now)
+      await aggiornaScanDaPreview(now)
+      const quadro = ricomponi()
+      avvisaCambiato()
+      return {
+        ok: true,
+        hidden: ids.length,
+        message: `Hidden ${ids.length} message(s) in Regia only. No Orca data was changed; new messages will show again.`,
+        quadro
+      }
+    }
+
+    // azzera: scrittura distruttiva e globale, solo dopo conferma esplicita.
+    if (x.conferma !== true) {
+      return { ok: false, message: 'Cleaning orchestration messages in Orca needs explicit confirmation: nothing was changed.', quadro: lastQuadro ?? ricomponi() }
+    }
+    const now = dip.adesso()
+    let totalMessages = lastRunFullRaw.runs.filter((r) => r.host === hostKey).reduce((n, r) => n + r.messages.length, 0)
+    let result: unknown
+    try {
+      const { esegui } = await preparaEseguibile()
+      try {
+        const env = host.kind === 'remote' ? ['--environment', host.key] : []
+        const inbox = await esegui(['orchestration', 'inbox', '--limit', '1000', '--full', ...env])
+        if (Array.isArray(inbox?.messages)) totalMessages = inbox.messages.length
+      } catch {
+        // The count is advisory; the reset still runs and the snapshot count is kept.
+      }
+      result = await esegui(argomentiAzzeraMessaggi(host.kind === 'remote' ? host.key : undefined))
+    } catch (e) {
+      return { ok: false, message: `Could not clear orchestration messages in Orca: ${messaggioErrore(e)}. Nothing was changed in Regia.`, quadro: lastQuadro ?? ricomponi() }
+    }
+    const cleared =
+      typeof (result as Record<string, unknown> | null)?.cleared === 'number'
+        ? Number((result as Record<string, unknown>).cleared)
+        : typeof (result as Record<string, unknown> | null)?.deleted === 'number'
+          ? Number((result as Record<string, unknown>).deleted)
+          : typeof (result as Record<string, unknown> | null)?.messages === 'number'
+            ? Number((result as Record<string, unknown>).messages)
+            : undefined
+
+    // Orca ha risposto: via le dismissioni locali di questo host e i record locali di run_unbound.
+    runHidden = runHidden.filter((r) => r.host !== hostKey)
+    await salva(RUNS_HIDDEN_KEY, runHidden)
+    const prefisso = `runcard::${hostKey}::run_unbound::`
+    const recordRimasti: Record<string, (typeof runStore.records)[string]> = {}
+    let recordToccati = false
+    for (const [id, record] of Object.entries(runStore.records)) {
+      if (id.startsWith(prefisso)) recordToccati = true
+      else recordRimasti[id] = record
+    }
+    if (recordToccati) {
+      runStore = { ...runStore, records: recordRimasti }
+      await salva(K_RUN_STORE, runStore)
+    }
+    // Cache e preview invalidate: la prossima lettura deve vedere l'inbox vuoto e non riusare nulla.
+    cachedRuns = null
+    raccoltaCache.metadata.clear()
+    raccoltaCache.details.clear()
+    lastQuadro = null
+    lastLettura = -Infinity
+    // Togli subito il Run vuoto anche se la rilettura fallisse; poi forza un giro intero.
+    const senzaUnbound = (snap: RunBoardSnapshot): RunBoardSnapshot => {
+      const runs = snap.runs.map((run) => (run.host === hostKey && run.runId === 'run_unbound' ? { ...run, messages: [] } : run))
+      return applyHiddenMessages({ ...snap, runs }, new Set())
+    }
+    lastRunFullRaw = senzaUnbound(lastRunFullRaw)
+    lastRunFull = senzaUnbound(lastRunFull)
+    lastRunPreview = senzaUnbound(lastRunPreview)
+    await ricostruisciPreview(now)
+    try {
+      await aggiorna({ forza: true })
+    } catch (e) {
+      orca.log(`unbound reset refresh: ${messaggioErrore(e)}`)
+    }
+    await ricostruisciPreview(dip.adesso())
+    await aggiornaScanDaPreview(dip.adesso())
+    const quadro = ricomponi()
+    avvisaCambiato()
+    const quanti = cleared !== undefined ? cleared : totalMessages
+    return {
+      ok: true,
+      cleared: quanti,
+      totalMessages,
+      message: quanti
+        ? `Cleared ALL orchestration messages on this Orca (${quanti}). This cannot be undone.`
+        : 'Cleared ALL orchestration messages on this Orca. This cannot be undone.',
+      quadro
+    }
   }
 
   async function scansione(input: { motivo?: 'manual' | 'scheduled' | 'event' | 'startup'; forza?: boolean } = {}): Promise<EsitoScansione> {
@@ -991,6 +1220,7 @@ export function creaRevisioneWorker(d: DipRevisione): RevisioneWorker {
     runsDettaglio,
     runsAzione,
     pulisci,
+    pulisciMessaggi,
     scansione,
     doctor,
     riepilogo,

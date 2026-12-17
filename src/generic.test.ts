@@ -4,7 +4,7 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
-import { argomentiDi, argomentiSforzo, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, MASSIMO_SFORZI, RIPROVA_SFORZO_MS, SCADENZA_SFORZO_MS, SFORZI_INSIEME, type Dipendenze, type Posto } from './fonti'
+import { argomentiAzzeraMessaggi, argomentiChiudiTerminale, argomentiDi, argomentiRilasciaOperaio, argomentiSforzo, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiSandbox, mascotteOrca, memoriaCli, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, MASSIMO_SFORZI, RIPROVA_SFORZO_MS, SCADENZA_SFORZO_MS, SFORZI_INSIEME, type Dipendenze, type Posto } from './fonti'
 import { componi, componiCoda, leggiTitolo, normaCli, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS } from './worker'
@@ -2853,4 +2853,321 @@ test('paired server choices hide the item locally, keep the real item, and reapp
   f.stato.evento = 'ev-new'
   const nuovo = (await worker.request('regia.aggiorna')) as any
   assert.equal(nuovo.coda.voci.some((v: any) => v.uid === CLIC.item && v.domanda?.evento === 'ev-new'), true)
+})
+
+// ---------- Bot SPAWNED cleanup ----------
+
+const SPAWN_SESSION_ID = 'c0000000-0000-4000-8000-0000000000aa'
+const SPAWN_SESSION = `orca_session_id:${SPAWN_SESSION_ID}`
+
+test('explicit cleanup commands have their own validated builders and never come from a read round', () => {
+  assert.deepEqual(argomentiRilasciaOperaio('ctx_123'), ['orchestration', 'worker-release', '--dispatch', 'ctx_123', '--json'])
+  assert.deepEqual(argomentiRilasciaOperaio('ctx_123', 'hub'), ['orchestration', 'worker-release', '--dispatch', 'ctx_123', '--environment', 'hub', '--json'])
+  assert.deepEqual(argomentiChiudiTerminale('term_abc', 'hub'), ['terminal', 'close', '--terminal', 'term_abc', '--environment', 'hub', '--json'])
+  assert.deepEqual(argomentiAzzeraMessaggi(), ['orchestration', 'reset', '--messages', '--json'])
+  assert.deepEqual(argomentiAzzeraMessaggi('hub'), ['orchestration', 'reset', '--messages', '--environment', 'hub', '--json'])
+  for (const x of ['', '-x', 'term;rm', 'orca_session_id:abc', 'term_', 'term_\n']) assert.throws(() => argomentiChiudiTerminale(x), /invalid terminal handle/)
+  for (const x of ['', '-x', 'ctx;rm', 'x'.repeat(81)]) assert.throws(() => argomentiRilasciaOperaio(x), /invalid dispatch id/)
+  for (const x of ['local', ' hub', '--x', 'x\ny']) assert.throws(() => argomentiAzzeraMessaggi(x), /invalid server name/)
+  for (const c of ['chiudiTerminale', 'rilasciaOperaio', 'azzeraMessaggi'] as const) assert.throws(() => argomentiDi(c), /explicit action builder/)
+  // The normal read round never launches any of them.
+  const f = finte()
+  const mem = memoriaCli()
+  return leggiCliAGiri(f.dip, '', mem, { tutto: true }).then(() => {
+    for (const a of f.lanci) {
+      assert.equal(a[0] === 'terminal' && a[1] === 'close', false)
+      assert.equal(a[0] === 'orchestration' && a[1] === 'worker-release', false)
+      assert.equal(a[0] === 'orchestration' && a[1] === 'reset', false)
+    }
+  })
+})
+
+function spawnFixture(opzioni: { hub?: boolean; hubMuto?: boolean } = {}) {
+  const f = finte()
+  const base = f.dip.lancia
+  const scritture: string[][] = []
+  const state = {
+    worktrees: [
+      {
+        workspaceKind: 'git',
+        worktreeId: 'wt_spawn',
+        repo: 'alpha',
+        displayName: 'spawn-ws',
+        path: HOME + '/work/spawn',
+        status: 'inactive',
+        bot: 'Atlas',
+        agents: [
+          { address: 'term_clean1', state: 'done', agentType: 'claude', taskTitle: 'Release worker', stateStartedAt: NOW - 10_000 },
+          { address: 'term_clean2', state: 'done', agentType: 'claude', taskTitle: 'Plain terminal', stateStartedAt: NOW - 9_000 },
+          { address: SPAWN_SESSION, state: 'done', agentType: 'claude', taskTitle: 'Structured chat', stateStartedAt: NOW - 8_000 },
+          { address: 'term_working', state: 'working', agentType: 'claude', taskTitle: 'Working now', stateStartedAt: NOW - 1_000 },
+          { address: 'term_waiting', state: 'permission', agentType: 'claude', taskTitle: 'Waiting', stateStartedAt: NOW - 2_000 }
+        ]
+      }
+    ] as any[],
+    workers: [
+      {
+        dispatchId: 'ctx_w1',
+        taskId: 'task_w1',
+        workerState: 'succeeded',
+        dispatchStatus: 'completed',
+        agentTerminalHandle: 'term_clean1',
+        terminalState: 'reclaimable',
+        resource: { ownershipState: 'owned', releaseState: 'not_requested', terminalHandle: 'term_clean1', worktreeId: 'wt_spawn' },
+        projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' }
+      },
+      {
+        dispatchId: 'ctx_w3',
+        taskId: 'task_w3',
+        workerState: 'succeeded',
+        dispatchStatus: 'completed',
+        agentTerminalHandle: 'structworker_x',
+        terminalState: 'released',
+        resource: { ownershipState: 'released', releaseState: 'released', terminalHandle: 'structworker_x', endpointIncarnation: `structured:${SPAWN_SESSION_ID}`, worktreeId: 'wt_spawn' },
+        projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' }
+      }
+    ] as any[]
+  }
+  f.dip.lancia = async (e, a, s) => {
+    f.lanci.push(a)
+    const i = a.indexOf('--environment')
+    const server = i >= 0 ? a[i + 1] : ''
+    const key = a.filter((x, n) => x !== '--json' && (i < 0 || (n !== i && n !== i + 1))).join(' ')
+    const risposta = (result: unknown) => JSON.stringify({ ok: true, result })
+    if (opzioni.hub && server) {
+      if (opzioni.hubMuto) throw Object.assign(new Error('host unreachable'), { killed: true, signal: 'SIGTERM' })
+      if (key === 'worktree ps --limit 300') {
+        return risposta({
+          worktrees: [
+            {
+              workspaceKind: 'git',
+              worktreeId: 'wt_hub',
+              repo: 'alpha',
+              displayName: 'hub-ws',
+              path: HOME + '/hub/spawn',
+              status: 'inactive',
+              bot: 'Atlas',
+              agents: [
+                { address: 'term_hub_clean', state: 'done', agentType: 'claude', taskTitle: 'Hub terminal', stateStartedAt: NOW - 3000 },
+                { address: SPAWN_SESSION, state: 'done', agentType: 'claude', taskTitle: 'Hub chat', stateStartedAt: NOW - 4000 }
+              ]
+            }
+          ]
+        })
+      }
+      if (key === `bot work list --bot ${ATLAS}`) return risposta({ items: [], workspaces: [{ id: 'wt_hub', name: 'hub-ws' }] })
+      if (key === 'orchestration worker-list --limit 100 --full') return risposta({ workers: [] })
+      if (key.startsWith('orchestration worker-release ')) {
+        scritture.push(a)
+        return risposta({ action: 'released' })
+      }
+      if (key.startsWith('terminal close ')) {
+        scritture.push(a)
+        state.worktrees = state.worktrees.map((w) => ({ ...w, agents: (w.agents || []).filter((g: any) => g.address !== a[a.indexOf('--terminal') + 1]) }))
+        return risposta({ closed: true })
+      }
+    }
+    if (!server) {
+      if (key === 'bot list' && opzioni.hub) {
+        const cli = demoCli(NOW) as any
+        return risposta({ bots: cli['bot list'].bots.map((b: any) => (b.id === ATLAS ? { ...b, server: { name: 'hub', on: 'hub' } } : b)) })
+      }
+      if (key === 'worktree ps --limit 300') {
+        const locali = opzioni.hub
+          ? [{ workspaceKind: 'git', worktreeId: 'wt_local', repo: 'beta', displayName: 'local-ws', path: HOME + '/work/local', bot: 'Echo', agents: [{ address: SPAWN_SESSION, state: 'done', agentType: 'claude', taskTitle: 'Local chat', stateStartedAt: NOW - 5000 }] }]
+          : state.worktrees
+        return risposta({ worktrees: locali })
+      }
+      if (key === `bot work list --bot ${ATLAS}` && !opzioni.hub) {
+        return risposta({ items: [], workspaces: [{ id: 'wt_spawn', name: 'spawn-ws' }] })
+      }
+      if (key === 'orchestration worker-list --limit 100 --full' && !opzioni.hub) return risposta({ workers: state.workers })
+      if (key.startsWith('orchestration worker-release ')) {
+        scritture.push(a)
+        if (key.includes('ctx_w1')) return risposta({ action: 'retained', reason: 'settled_dispatch_without_owned_terminal' })
+        if (key.includes('ctx_w3')) return risposta({ action: 'already_released' })
+        return risposta({ action: 'released' })
+      }
+      if (key.startsWith('terminal close ')) {
+        scritture.push(a)
+        const handle = a[a.indexOf('--terminal') + 1]
+        state.worktrees = state.worktrees.map((w) => ({ ...w, agents: (w.agents || []).filter((g: any) => g.address !== handle) }))
+        return risposta({ closed: true })
+      }
+    }
+    return base(e, a, s)
+  }
+  return { f, scritture, state }
+}
+
+test('Bot SPAWNED cleanup: release before terminal close, hide chat sessions locally, never touch working or waiting', async () => {
+  const sp = spawnFixture()
+  const { worker, host } = await monta(sp.f)
+  const q = (await worker.request('regia.aggiorna')) as any
+  const atlas = q.bot.find((b: any) => b.nome === 'Atlas')
+  assert.deepEqual(
+    atlas.figli.map((f: any) => f.chiave).sort(),
+    [`t:term_clean1`, `t:term_clean2`, `t:${SPAWN_SESSION}`, `t:term_working`, `t:term_waiting`].sort()
+  )
+  const chiavi = atlas.figli.map((f: any) => f.chiave)
+  // Without an explicit confirmation nothing is read or written.
+  const nonConfermato = (await worker.request('regia.spawned.pulisci', { botId: ATLAS, server: '', chiavi, conferma: false })) as any
+  assert.equal(nonConfermato.ok, false)
+  assert.equal(sp.scritture.length, 0)
+
+  const esito = (await worker.request('regia.spawned.pulisci', { botId: ATLAS, server: '', chiavi, conferma: true })) as any
+  assert.equal(esito.ok, true)
+  assert.equal(esito.cleaned, 2)
+  assert.equal(esito.hidden, 1)
+  assert.equal(esito.kept, 2)
+  assert.equal(esito.failed, 0)
+  assert.ok(esito.message.includes('hidden 1 in Regia') && esito.message.includes('Orca chat tabs can only be closed in Orca'))
+  const scritture = sp.scritture.map((a) => a.filter((x) => x !== '--json').join(' '))
+  // The matched terminal worker is released first; only when the release is retained without a user reason does it fall back to terminal close.
+  assert.equal(scritture[0], 'orchestration worker-release --dispatch ctx_w1')
+  assert.equal(scritture[1], 'terminal close --terminal term_clean1')
+  assert.ok(scritture.includes('terminal close --terminal term_clean2'))
+  assert.ok(scritture.includes('orchestration worker-release --dispatch ctx_w3'))
+  assert.equal(scritture.some((c) => c.includes('term_working') || c.includes('term_waiting')), false)
+  // The structured chat session is dismissed locally and reported honestly.
+  const nascosti = host.data().storage['spawned.hidden'] as any[]
+  assert.equal(nascosti.length, 1)
+  assert.equal(nascosti[0].address, SPAWN_SESSION)
+  assert.equal(nascosti[0].bot, ATLAS)
+  assert.equal(nascosti[0].host, '')
+  const dopo = esito.quadro.bot.find((b: any) => b.nome === 'Atlas')
+  assert.equal(dopo.figliNascosti, 1)
+  assert.equal(dopo.figli.some((f: any) => f.terminale === SPAWN_SESSION), false)
+  assert.equal(dopo.figli.some((f: any) => f.terminale === 'term_clean1'), false)
+  assert.equal(dopo.figli.some((f: any) => f.terminale === 'term_clean2'), false)
+  assert.ok(dopo.figli.some((f: any) => f.terminale === 'term_working'))
+  assert.ok(dopo.figli.some((f: any) => f.terminale === 'term_waiting'))
+  const ripristino = (await worker.request('regia.spawned.ripristina', { botId: ATLAS, server: '' })) as any
+  assert.equal(ripristino.ok, true)
+  assert.equal(ripristino.restored, 1)
+  assert.ok(ripristino.quadro.bot.find((b: any) => b.nome === 'Atlas').figli.some((f: any) => f.terminale === SPAWN_SESSION))
+})
+
+test('hidden SPAWNED entries survive a reload, and new entries still show', async () => {
+  const sp = spawnFixture()
+  const primo = await monta(sp.f)
+  await primo.worker.request('regia.aggiorna')
+  await primo.worker.request('regia.spawned.pulisci', { botId: ATLAS, server: '', chiavi: [`t:${SPAWN_SESSION}`], conferma: true })
+  const salvato = structuredClone(primo.host.data().storage)
+  await primo.worker.deactivate()
+  sp.state.worktrees = sp.state.worktrees.map((w) => ({
+    ...w,
+    agents: [...(w.agents || []), { address: 'term_new', state: 'done', agentType: 'claude', taskTitle: 'New finished', stateStartedAt: NOW }]
+  }))
+  const secondo = await monta(sp.f, {}, salvato)
+  const q = (await secondo.worker.request('regia.aggiorna')) as any
+  const atlas = q.bot.find((b: any) => b.nome === 'Atlas')
+  assert.equal(atlas.figli.some((f: any) => f.terminale === SPAWN_SESSION), false)
+  assert.equal(atlas.figliNascosti, 1)
+  assert.ok(atlas.figli.some((f: any) => f.terminale === 'term_new'))
+})
+
+test('SPAWNED cleanup handles retained, pending, unknown and failures without forcing, and scopes writes to a paired server', async () => {
+  // A paired server bot: reads and writes carry --environment hub, and the dismissal is scoped to hub.
+  const sp = spawnFixture({ hub: true })
+  const { worker, host } = await monta(sp.f)
+  await worker.request('regia.aggiorna')
+  const esito = (await worker.request('regia.spawned.pulisci', {
+    botId: ATLAS,
+    server: 'hub',
+    chiavi: [`t:${SPAWN_SESSION}`, `t:term_hub_clean`],
+    conferma: true
+  })) as any
+  assert.equal(esito.ok, true)
+  assert.equal(esito.cleaned, 1, JSON.stringify(esito))
+  assert.equal(esito.hidden, 1)
+  assert.ok(sp.scritture.length >= 1)
+  for (const a of sp.scritture) {
+    const i = a.indexOf('--environment')
+    assert.ok(i >= 0 && a[i + 1] === 'hub', a.join(' '))
+  }
+  const nascosti = host.data().storage['spawned.hidden'] as any[]
+  assert.equal(nascosti.length, 1)
+  assert.equal(nascosti[0].host, 'hub')
+  // The local bot's identically named session is not hidden by the hub dismissal.
+  const locale = esito.quadro.bot.find((b: any) => b.nome === 'Echo')
+  assert.ok(locale.figli.some((f: any) => f.terminale === SPAWN_SESSION), JSON.stringify(locale.figli))
+  assert.equal(locale.figliNascosti, undefined)
+
+  // A silent paired server: clear error, no write.
+  const muto = spawnFixture({ hub: true, hubMuto: true })
+  const montato = await monta(muto.f)
+  await montato.worker.request('regia.aggiorna')
+  const errore = (await montato.worker.request('regia.spawned.pulisci', { botId: ATLAS, server: 'hub', chiavi: [`t:term_hub_clean`], conferma: true })) as any
+  assert.equal(errore.ok, false)
+  assert.ok(errore.message.includes('paired server “hub”'), errore.message)
+  assert.equal(muto.scritture.length, 0)
+})
+
+test('SPAWNED cleanup keeps user-kept, pending and unknown releases untouched, and surfaces per-item failures', async () => {
+  const f = finte()
+  const base = f.dip.lancia
+  const scritture: string[][] = []
+  const worktrees = [
+    {
+      workspaceKind: 'git',
+      worktreeId: 'wt_x',
+      repo: 'alpha',
+      displayName: 'ws-x',
+      path: HOME + '/work/x',
+      status: 'inactive',
+      bot: 'Atlas',
+      agents: [
+        { address: 'term_keep', state: 'done', agentType: 'claude', taskTitle: 'Keep me', stateStartedAt: NOW - 7000 },
+        { address: 'term_pending', state: 'done', agentType: 'claude', taskTitle: 'Pending one', stateStartedAt: NOW - 6000 },
+        { address: 'term_unknown', state: 'done', agentType: 'claude', taskTitle: 'Unknown one', stateStartedAt: NOW - 5000 },
+        { address: 'term_bad', state: 'done', agentType: 'claude', taskTitle: 'Bad one', stateStartedAt: NOW - 4000 }
+      ]
+    }
+  ]
+  const workers = [
+    { dispatchId: 'ctx_keep', workerState: 'succeeded', terminalState: 'released', agentTerminalHandle: 'term_keep', resource: { ownershipState: 'owned', releaseState: 'retained', retainedReason: 'user_kept', worktreeId: 'wt_x' }, projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' } },
+    { dispatchId: 'ctx_pending', workerState: 'succeeded', terminalState: 'active', agentTerminalHandle: 'term_pending', resource: { ownershipState: 'owned', releaseState: 'requested', worktreeId: 'wt_x' }, projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' } },
+    { dispatchId: 'ctx_unknown', workerState: 'succeeded', terminalState: 'active', agentTerminalHandle: 'term_unknown', resource: { ownershipState: 'owned', releaseState: 'unknown', worktreeId: 'wt_x' }, projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' } },
+    { dispatchId: 'ctx_bad', workerState: 'succeeded', terminalState: 'active', agentTerminalHandle: 'term_bad', resource: { ownershipState: 'owned', releaseState: 'not_requested', worktreeId: 'wt_x' }, projection: { liveness: { verdict: 'exited' }, outcome: 'succeeded' } }
+  ]
+  f.dip.lancia = async (e, a, s) => {
+    f.lanci.push(a)
+    const key = a.filter((x) => x !== '--json').join(' ')
+    const risposta = (result: unknown) => JSON.stringify({ ok: true, result })
+    if (key === 'worktree ps --limit 300') return risposta({ worktrees })
+    if (key === `bot work list --bot ${ATLAS}`) return risposta({ items: [], workspaces: [{ id: 'wt_x', name: 'ws-x' }] })
+    if (key === 'orchestration worker-list --limit 100 --full') return risposta({ workers })
+    if (key.startsWith('orchestration worker-release ')) {
+      scritture.push(a)
+      if (key.includes('ctx_keep')) return risposta({ action: 'retained', reason: 'user_kept' })
+      if (key.includes('ctx_pending')) return risposta({ action: 'release_pending' })
+      if (key.includes('ctx_unknown')) return risposta({ action: 'release_unknown' })
+      return risposta({ action: 'retained', reason: 'not_owned' })
+    }
+    if (key.startsWith('terminal close ')) {
+      scritture.push(a)
+      return JSON.stringify({ ok: false, error: { code: 'close_failed', message: 'terminal did not close' } })
+    }
+    return base(e, a, s)
+  }
+  const { worker } = await monta(f)
+  await worker.request('regia.aggiorna')
+  const esito = (await worker.request('regia.spawned.pulisci', {
+    botId: ATLAS,
+    server: '',
+    chiavi: ['t:term_keep', 't:term_pending', 't:term_unknown', 't:term_bad'],
+    conferma: true
+  })) as any
+  assert.equal(esito.ok, false)
+  assert.equal(esito.cleaned, 0)
+  assert.equal(esito.failed, 1)
+  assert.equal(esito.kept, 3)
+  const registrate = scritture.map((a) => a.filter((x) => x !== '--json').join(' '))
+  // User-kept, pending and unknown releases never fall back to terminal close.
+  assert.equal(registrate.filter((c) => c.startsWith('terminal close ')).length, 1)
+  assert.ok(registrate.includes('terminal close --terminal term_bad'))
+  assert.equal(esito.items.find((i: any) => i.chiave === 't:term_keep').esito, 'kept')
+  assert.ok(esito.items.find((i: any) => i.chiave === 't:term_bad').motivo.includes('terminal did not close'))
+  assert.ok(esito.message.includes('failed 1') && esito.message.includes('terminal did not close'), esito.message)
 })

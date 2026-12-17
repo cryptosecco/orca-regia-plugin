@@ -4,10 +4,12 @@ import { assert, test } from 'orca/testing'
 import {
   RUN_HISTORY_MAX_AGE_MS,
   RUN_LOST_GRACE_MS,
+  applyHiddenMessages,
   buildRunDescriptors,
   buildRunRows,
   buildRunVisibility,
   buildScanItems,
+  chiaveMessaggioNascosto,
   cleanRunCards,
   confirmRunCard,
   decisioniRun,
@@ -16,6 +18,7 @@ import {
   isLostActionableTask,
   localDateString,
   normalizeRunStore,
+  normalizzaMessaggiNascosti,
   reconcileRunCards,
   reopenRunCard,
   runMessageCardId,
@@ -127,6 +130,69 @@ test('completed tasks count by Run, project, workspace and agent', () => {
   assert.deepEqual(stats.byProject.map((g) => [g.label, g.count]), [['Alpha', 1]])
   assert.equal(stats.byWorkspace.length, 1)
   assert.equal(stats.byAgent[0].count, 1)
+})
+
+test('run_unbound with mail is a visible no-router card; hiding all its mail removes it from rows, stats and scan', () => {
+  const unbound = readRunFromRaw({
+    host,
+    rawRun: { id: 'run_unbound', objective: 'Mail from terminals in no Run', coordinator_handle: null, updated_at: '2026-06-10 11:45:00' },
+    rawTasks: [],
+    rawWorkers: [],
+    rawMessages: [
+      { id: 'msg_u1', run_id: 'run_unbound', type: 'status', from_handle: 'orca:items', to_handle: 'orca_session_id:c1', subject: 'Item changed', body: 'first', created_at: '2026-06-10 11:00:00' },
+      { id: 'msg_u2', run_id: 'run_unbound', type: 'status', from_handle: 'orca:items', to_handle: 'orca_session_id:c1', subject: 'Item changed again', body: 'second', created_at: '2026-06-10 11:10:00' }
+    ]
+  })
+  const snapshot: RunBoardSnapshot = { runs: [unbound], workspaces: [], projects: [], agents: [], stats: buildRunDescriptors([unbound], [], [], NOW).stats, more: false, warnings: [], refreshedAt: NOW }
+  const built = buildRunDescriptors([unbound], [], [], NOW)
+  const descriptor = built.descriptors.find((d) => d.runId === 'run_unbound')!
+  assert.equal(descriptor.ticketStatus, 'no-router')
+  assert.equal(descriptor.desiredBucket, 'review')
+  assert.equal(descriptor.needsDecision, true)
+  assert.ok(descriptor.preview.includes('Mail from terminals in no Run · 2 messages'))
+  assert.equal(built.stats.noRouterRuns, 1)
+  assert.equal(built.stats.actionableMessages, 0)
+  assert.equal(built.stats.totalRuns, 1)
+
+  const rows = buildRunRows(snapshot, NOW)
+  const row = rows.find((r) => r.runId === 'run_unbound')!
+  assert.equal(row.section, 'attention')
+  assert.equal(row.ticketStatus, 'no-router')
+  assert.equal(row.messages.length, 2)
+  const visibility = summarizeRunVisibility(rows)
+  assert.equal(visibility.noRouter.length, 1)
+  const scan = summarizeScanItems(buildScanItems(snapshot, NOW))
+  assert.equal(scan.noRouter, 1)
+  assert.equal(scan.total, 1)
+
+  // Hide one message: the card stays with one message.
+  const uno = applyHiddenMessages(snapshot, new Set([chiaveMessaggioNascosto('local', 'msg_u1')]))
+  assert.equal(uno.runs[0].messages.length, 1)
+  assert.equal(uno.stats.noRouterRuns, 1)
+
+  // Hide the last visible message: run_unbound disappears from rows, counts and scan.
+  const tutti = applyHiddenMessages(snapshot, new Set([chiaveMessaggioNascosto('local', 'msg_u1'), chiaveMessaggioNascosto('local', 'msg_u2')]))
+  assert.equal(tutti.runs.length, 0)
+  assert.equal(tutti.stats.noRouterRuns, 0)
+  assert.equal(buildRunRows(tutti, NOW).some((r) => r.runId === 'run_unbound'), false)
+  assert.equal(summarizeScanItems(buildScanItems(tutti, NOW)).total, 0)
+
+  // An empty run_unbound (0 messages, no tasks or workers) never becomes a card.
+  const vuoto = readRunFromRaw({
+    host,
+    rawRun: { id: 'run_unbound', objective: 'Mail from terminals in no Run', coordinator_handle: null, updated_at: '2026-06-10 11:45:00' },
+    rawTasks: [],
+    rawWorkers: [],
+    rawMessages: []
+  })
+  const niente = buildRunDescriptors([vuoto], [], [], NOW)
+  assert.equal(niente.descriptors.some((d) => d.runId === 'run_unbound'), false)
+  assert.equal(niente.stats.totalRuns, 0)
+  assert.equal(niente.stats.noRouterRuns, 0)
+  assert.equal(buildRunRows({ runs: [vuoto], workspaces: [], projects: [], agents: [], stats: niente.stats, more: false, warnings: [], refreshedAt: NOW }, NOW).length, 0)
+
+  // Hidden-message records are validated and deduplicated.
+  assert.deepEqual(normalizzaMessaggiNascosti([{ host: 'hub', id: 'msg_u1', hiddenAt: 5 }, { host: 'hub', id: 'msg_u1', hiddenAt: 6 }, { host: 'hub', id: '' }, 7]), [{ host: 'hub', id: 'msg_u1', hiddenAt: 5 }])
 })
 
 test('lost tickets: only without live workers, after the worker window ends and past the 60 m grace', () => {

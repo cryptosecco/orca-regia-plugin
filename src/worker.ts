@@ -10,14 +10,17 @@
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
+import { argomentiChiudiTerminale, argomentiDi, argomentiRilasciaOperaio, argomentiSemplice, CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_TERMINALE, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
 import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
+import { RUNS_HIDDEN_KEY, chiaveMessaggioNascosto, normalizzaMessaggiNascosti } from './osa'
+import { LOCAL_HOST } from './revisione'
+import { SPAWNED_HIDDEN_KEY, aggiungiNascosto, applicaNascostiSpawned, esitoRilascio, figliFreschiDiBot, normalizzaNascosti, operaioVivo, rilascioNonForzabile, type EsitoRilascio, type SpawnedHidden } from './spawned'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
 import { creaRevisioneWorker } from './revisioneWorker'
 import { applyScelteLocali, sceltaGia } from './scelteLocali'
 import { creaUsoWorker } from './usoWorker'
-import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
+import type { Bersaglio, BotScelte, EsitoScelta, EsitoSpawnedPulizia, EsitoSpawnedRipristino, EsitoSpawnedVoce, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
 
 /** L'id della voce nella barra di stato e quello del comando, come nel manifest. */
 const VOCE = EDIZIONE.voce ?? 'status'
@@ -234,6 +237,40 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     collega(percorso)
   }
 
+  // Dismissioni locali: agenti finiti nascosti nella scheda del bot, e messaggi nascosti nella vista Runs.
+  const spawnedNascostiCache = { caricati: false, lista: [] as SpawnedHidden[] }
+  async function caricaSpawnedNascosti(): Promise<SpawnedHidden[]> {
+    if (spawnedNascostiCache.caricati) return spawnedNascostiCache.lista
+    try {
+      spawnedNascostiCache.lista = normalizzaNascosti(await orca.storage.get(SPAWNED_HIDDEN_KEY))
+    } catch {
+      spawnedNascostiCache.lista = []
+    }
+    spawnedNascostiCache.caricati = true
+    return spawnedNascostiCache.lista
+  }
+  async function salvaSpawnedNascosti(lista: SpawnedHidden[]): Promise<void> {
+    spawnedNascostiCache.lista = lista
+    spawnedNascostiCache.caricati = true
+    try {
+      await orca.storage.set(SPAWNED_HIDDEN_KEY, lista)
+    } catch (e) {
+      orca.log('spawned hidden: ' + messaggio(e))
+    }
+  }
+  const runsNascostiCache = { caricati: false, chiavi: new Set<string>() }
+  async function caricaRunsNascostiChiavi(): Promise<Set<string>> {
+    if (runsNascostiCache.caricati) return runsNascostiCache.chiavi
+    try {
+      const lista = normalizzaMessaggiNascosti(await orca.storage.get(RUNS_HIDDEN_KEY))
+      runsNascostiCache.chiavi = new Set(lista.map((r) => chiaveMessaggioNascosto(r.host, r.id)))
+    } catch {
+      runsNascostiCache.chiavi = new Set()
+    }
+    runsNascostiCache.caricati = true
+    return runsNascostiCache.chiavi
+  }
+
   async function giro(): Promise<Quadro> {
     const adesso = dip.adesso()
     const conCli = daFare.cli, tutto = daFare.tutto
@@ -252,7 +289,11 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         const quanti = Math.ceil((comandiARotazione(memoria.grezza?.bots.length ?? 0, 1 + (memoria.grezza?.server?.filter((s) => s.letto).length ?? 0)) * GIRO_CLI_MS) / (imp.secondi * 1000))
         // La coda si legge a ogni giro: gli item del bot scelto, o di tutti quando non ne è scelto nessuno.
         const orchestratore = quadro?.coda.presente && !quadro.coda.diTutti ? quadro.bot.find((b) => b.nome === quadro?.coda.bot)?.id : undefined
-        const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via, sforzi: await etichetteInVista(tutto) })
+        let grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via, sforzi: await etichetteInVista(tutto) })
+        const messaggiNascosti = await caricaRunsNascostiChiavi()
+        if (messaggiNascosti.size && Array.isArray(grezza.posta)) {
+          grezza = { ...grezza, posta: grezza.posta.filter((m) => !messaggiNascosti.has(chiaveMessaggioNascosto(String(m?._server ?? LOCAL_HOST), String(m?.id ?? '')))) }
+        }
         itemLetti = new Set(grezza.letti)
         cli = { parte: normaCli(grezza, dip.casa), quando: adesso, errore: null }
       } catch (e) {
@@ -329,6 +370,17 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     // Le scelte già partite (anche prima di un riavvio) escono subito dalla coda, dalle attese e dai conteggi.
     // Overview, Office e Flows restano quelli veri di Orca perché `bot[].item` e `progetti` non si toccano.
     nuovo = applyScelteLocali(nuovo, nuovo.scelte)
+    const nascostiSpawned = await caricaSpawnedNascosti()
+    if (nascostiSpawned.length) {
+      const ospiteFresco = (host: string): boolean => {
+        if (!conCli || cli.errore || cli.parte?.parziale) return false
+        if (!host) return true
+        return Boolean(cli.parte?.server?.find((s) => s.via === host)?.ok)
+      }
+      const applicato = applicaNascostiSpawned(nuovo, nascostiSpawned, ospiteFresco)
+      nuovo = applicato.quadro
+      if (applicato.cambiato) await salvaSpawnedNascosti(applicato.records)
+    }
     quadro = nuovo
     if (!viva) return nuovo
 
@@ -389,6 +441,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   try {
     ;(orca.storage as { onDidChange?: (fn: (cambio: { key?: string } | null) => void) => unknown }).onDidChange?.((cambio) => {
       if (!cambio || typeof cambio.key !== 'string' || cambio.key === CHIAVE_MODELLI) etichette = undefined
+      if (!cambio || typeof cambio.key !== 'string' || cambio.key === SPAWNED_HIDDEN_KEY) spawnedNascostiCache.caricati = false
+      if (!cambio || typeof cambio.key !== 'string' || cambio.key === RUNS_HIDDEN_KEY) runsNascostiCache.caricati = false
     })
   } catch {
     // Un Orca senza questo evento: la scelta arriva al prossimo giro completo.
@@ -878,6 +932,213 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     return nonTrovato
   }
 
+  // Pulizia esplicita degli agenti finiti di un bot (la sezione SPAWNED della sua scheda). Solo da un clic
+  // confermato nel pannello: rilegge lo stato fresco di quel computer/server, rilascia i worker supervisionati
+  // conclusi, chiude i terminali `term_...`, e nasconde localmente le chat strutturate che Orca non sa chiudere.
+  async function pulisciSpawned(chiesta: unknown): Promise<EsitoSpawnedPulizia> {
+    const q0 = quadro ?? (await aggiorna())
+    const errore = (motivo: string): EsitoSpawnedPulizia => ({ ok: false, cleaned: 0, hidden: 0, kept: 0, failed: 0, items: [], message: motivo, quadro: q0 })
+    const x = chiesta && typeof chiesta === 'object' ? (chiesta as Record<string, unknown>) : {}
+    const botId = typeof x.botId === 'string' ? x.botId.trim() : ''
+    if (!ID_BOT.test(botId)) return errore('Invalid bot: nothing was cleaned.')
+    const server = typeof x.server === 'string' ? x.server.trim() : ''
+    if (server && !NOME_SERVER.test(server)) return errore('Invalid paired server: nothing was cleaned.')
+    if (x.conferma !== true) return errore('Cleanup was not confirmed: nothing was cleaned.')
+    const chiavi = Array.isArray(x.chiavi)
+      ? [...new Set(x.chiavi.filter((k): k is string => typeof k === 'string' && k.length > 0 && k.length <= 300))].slice(0, 200)
+      : []
+    if (!chiavi.length) return errore('No finished agents were selected: nothing was cleaned.')
+    const bot = q0.bot.find((b) => b.id === botId)
+    if (!bot) return errore(`That bot was not found${server ? ` on the paired server “${server}”` : ''}: nothing was cleaned.`)
+    if (bot.server && !bot.server.via) return errore(`“${bot.nome}” lives on a paired server Regia cannot address: nothing was cleaned.`)
+    if ((bot.server?.via ?? '') !== server) return errore(`That bot was not found${server ? ` on the paired server “${server}”` : ' on this computer'}: nothing was cleaned.`)
+    if (bot.soloMotore) return errore('The Orca CLI is not answering: nothing was cleaned.')
+    const imp = await leggiImpostazioni()
+    const exe = eseguibileBuono(dip, imp.orca, memoria)
+    const leggi = async (argomenti: string[]): Promise<any> => {
+      try {
+        const dati = JSON.parse(await dip.lancia(exe, argomenti, 20_000))
+        if (!dati?.ok) throw new Error(String(dati?.error?.message ?? dati?.error?.code ?? 'Orca refused'))
+        return dati.result
+      } catch (e) {
+        throw new Error(messaggio(e))
+      }
+    }
+    let worktrees: Record<string, any>[]
+    let lavori: Record<string, any>
+    let workers: Record<string, any>[]
+    try {
+      const [s, l, w] = await Promise.all([
+        leggi(argomentiDi('schede', undefined, server || undefined)),
+        leggi(argomentiDi('lavori', botId, server || undefined)),
+        leggi(argomentiSemplice('operaiFull', server || undefined))
+      ])
+      worktrees = Array.isArray(s?.worktrees) ? s.worktrees : []
+      lavori = l && typeof l === 'object' ? l : {}
+      workers = Array.isArray(w?.workers) ? w.workers : []
+    } catch (e) {
+      return errore(`Cannot read ${server ? `the paired server “${server}”` : 'Orca'} fresh: ${messaggio(e)}. Nothing was cleaned.`)
+    }
+    const rawBot = (memoria.grezza?.bots ?? []).find((b: any) => String(b?.id) === botId)
+    const freschi = figliFreschiDiBot({ worktrees, lavori, workers, botName: String(rawBot?.name ?? bot.nome ?? '') })
+    const perChiave = new Map(freschi.map((f) => [f.chiave, f]))
+    const items: EsitoSpawnedVoce[] = []
+    let cleaned = 0
+    let hidden = 0
+    let kept = 0
+    let failed = 0
+    let nascosti = await caricaSpawnedNascosti()
+    let nascostiCambiati = false
+    const scrivi = async (argomenti: string[]): Promise<{ ok: boolean; result?: any; motivo: string; incerto: boolean }> => {
+      try {
+        const dati = JSON.parse(await dip.lancia(exe, argomenti, 20_000))
+        if (!dati?.ok) return { ok: false, motivo: String(dati?.error?.message ?? dati?.error?.code ?? 'Orca refused'), incerto: false }
+        return { ok: true, result: dati.result, motivo: '', incerto: false }
+      } catch (e) {
+        const err = e as { killed?: boolean; signal?: string | null }
+        return { ok: false, motivo: messaggio(e), incerto: Boolean(err?.killed || err?.signal) }
+      }
+    }
+    for (const chiave of chiavi) {
+      const f = perChiave.get(chiave)
+      if (!f) {
+        kept += 1
+        items.push({ chiave, nome: chiave, esito: 'kept', motivo: 'No longer present in Orca' })
+        continue
+      }
+      if (!f.terminale) {
+        kept += 1
+        items.push({ chiave, nome: f.nome, esito: 'kept', motivo: 'No Orca handle' })
+        continue
+      }
+      if (f.stato !== 'finito' && f.stato !== 'errore' && f.stato !== 'fermo') {
+        kept += 1
+        items.push({ chiave, nome: f.nome, esito: 'kept', motivo: 'Still working or waiting on you' })
+        continue
+      }
+      if ((f.worker && operaioVivo(f.worker)) || (f.dispatchState && /^(working|in_progress|ready|dispatched|queued|active|running)$/i.test(f.dispatchState))) {
+        kept += 1
+        items.push({ chiave, nome: f.nome, esito: 'kept', motivo: 'Worker is still active' })
+        continue
+      }
+      let rilascio: { ok: boolean; esito?: EsitoRilascio; motivo?: string; incerto?: boolean } = { ok: false }
+      if (f.dispatchId) {
+        const r = await scrivi(argomentiRilasciaOperaio(f.dispatchId, server || undefined))
+        rilascio = r.ok ? { ok: true, esito: esitoRilascio(r.result) } : { ok: false, motivo: r.motivo, incerto: r.incerto }
+      }
+      const address = f.terminale
+      if (address.startsWith('orca_session_id:')) {
+        // Una chat strutturata: Orca non ha un comando per chiuderla. Si tenta il rilascio del worker, se c'è,
+        // e si nasconde solo in Regia; non si finge una cancellazione lato Orca.
+        nascosti = aggiungiNascosto(nascosti, { host: server, bot: botId, chiave: f.chiave, address, da: f.da, hiddenAt: dip.adesso() })
+        nascostiCambiati = true
+        hidden += 1
+        let nota = 'Chat tab cannot be closed via Orca CLI; hidden in Regia only'
+        if (rilascio.ok && rilascio.esito) {
+          if (rilascio.esito.azione === 'released' || rilascio.esito.azione === 'already_released') {
+            nota = 'Worker released; chat tab cannot be closed via Orca CLI; hidden in Regia only'
+          } else if (rilascio.esito.azione === 'retained') {
+            nota = `Worker retained${rilascio.esito.motivo ? ` (${rilascio.esito.motivo})` : ''}; chat tab cannot be closed via Orca CLI; hidden in Regia only`
+          } else {
+            nota = `Worker release ${rilascio.esito.azione}; chat tab cannot be closed via Orca CLI; hidden in Regia only`
+          }
+        } else if (rilascio.motivo) {
+          nota = `Worker release failed (${rilascio.motivo}); chat tab cannot be closed via Orca CLI; hidden in Regia only`
+        }
+        items.push({ chiave, nome: f.nome, esito: 'hidden', motivo: nota })
+        continue
+      }
+      if (address.startsWith('term_')) {
+        if (rilascio.ok && (rilascio.esito?.azione === 'released' || rilascio.esito?.azione === 'already_released')) {
+          cleaned += 1
+          items.push({ chiave, nome: f.nome, esito: 'cleaned', motivo: 'worker released' })
+          continue
+        }
+        if (rilascio.ok && rilascio.esito && rilascioNonForzabile(rilascio.esito)) {
+          kept += 1
+          const motivo =
+            rilascio.esito.azione === 'release_pending'
+              ? 'Release pending; not forcing terminal close'
+              : rilascio.esito.azione === 'release_unknown'
+                ? 'Release unknown; not forcing terminal close'
+                : rilascio.esito.azione === 'unknown'
+                  ? 'Release outcome not recognised; not forcing terminal close'
+                  : `Terminal kept by user (${rilascio.esito.motivo || 'retained'}); not closed`
+          items.push({ chiave, nome: f.nome, esito: 'kept', motivo })
+          continue
+        }
+        if (!rilascio.ok && rilascio.incerto) {
+          kept += 1
+          items.push({ chiave, nome: f.nome, esito: 'kept', motivo: 'Release did not answer; not forcing terminal close' })
+          continue
+        }
+        if (!ID_TERMINALE.test(address)) {
+          failed += 1
+          items.push({ chiave, nome: f.nome, esito: 'failed', motivo: 'Invalid terminal handle' })
+          continue
+        }
+        const r = await scrivi(argomentiChiudiTerminale(address, server || undefined))
+        if (r.ok) {
+          cleaned += 1
+          items.push({ chiave, nome: f.nome, esito: 'cleaned', motivo: rilascio.ok ? 'terminal closed (release retained)' : 'terminal closed' })
+        } else {
+          failed += 1
+          items.push({ chiave, nome: f.nome, esito: 'failed', motivo: r.motivo || 'terminal close failed' })
+        }
+        continue
+      }
+      kept += 1
+      items.push({ chiave, nome: f.nome, esito: 'kept', motivo: 'Unsupported Orca handle' })
+    }
+    if (nascostiCambiati) await salvaSpawnedNascosti(nascosti)
+    let nuovoQuadro = q0
+    try {
+      nuovoQuadro = await tutto()
+      await revisione.quadro({ forza: true })
+    } catch (e) {
+      orca.log('spawned cleanup refresh: ' + messaggio(e))
+    }
+    const parti = [
+      cleaned ? `Cleaned ${cleaned} in Orca` : '',
+      hidden ? `hidden ${hidden} in Regia` : '',
+      kept ? `kept ${kept}` : '',
+      failed ? `failed ${failed}` : ''
+    ].filter(Boolean)
+    let message = parti.length ? `${parti.join(', ')}.` : 'Nothing to clean.'
+    if (hidden) message += ' Orca chat tabs can only be closed in Orca; those entries are hidden in Regia only.'
+    const falliti = items.filter((i) => i.esito === 'failed')
+    const trattenuti = items.filter((i) => i.esito === 'kept' && i.motivo && /not forcing|still|kept by user/i.test(i.motivo))
+    if (falliti.length) message += ` Failed: ${falliti.map((i) => `${i.nome} (${i.motivo || 'error'})`).join('; ')}.`
+    if (trattenuti.length) message += ` Kept: ${trattenuti.slice(0, 2).map((i) => `${i.nome} (${i.motivo})`).join('; ')}${trattenuti.length > 2 ? ` (+${trattenuti.length - 2} more)` : ''}.`
+    return { ok: failed === 0, cleaned, hidden, kept, failed, message, items, quadro: nuovoQuadro }
+  }
+
+  async function ripristinaSpawned(chiesta: unknown): Promise<EsitoSpawnedRipristino> {
+    const x = chiesta && typeof chiesta === 'object' ? (chiesta as Record<string, unknown>) : {}
+    const botId = typeof x.botId === 'string' ? x.botId.trim() : ''
+    const server = typeof x.server === 'string' ? x.server.trim() : ''
+    if (!ID_BOT.test(botId)) return { ok: false, restored: 0, message: 'Invalid bot: nothing was restored.', quadro: quadro ?? undefined }
+    if (server && !NOME_SERVER.test(server)) return { ok: false, restored: 0, message: 'Invalid paired server: nothing was restored.', quadro: quadro ?? undefined }
+    const lista = await caricaSpawnedNascosti()
+    const rimasti = lista.filter((r) => !(r.host === server && r.bot === botId))
+    const restored = lista.length - rimasti.length
+    if (restored) await salvaSpawnedNascosti(rimasti)
+    let nuovoQuadro = quadro ?? (await aggiorna())
+    if (restored) {
+      try {
+        nuovoQuadro = await tutto()
+      } catch (e) {
+        orca.log('spawned restore refresh: ' + messaggio(e))
+      }
+    }
+    return {
+      ok: true,
+      restored,
+      message: restored ? `Restored ${restored} hidden agent(s).` : 'No hidden agents to restore.',
+      quadro: nuovoQuadro
+    }
+  }
+
   orca.panels.handle('regia.quadro', async () => {
     visto()
     return quadro ?? (await aggiorna())
@@ -887,6 +1148,9 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     return tutto()
   })
   orca.panels.handle('regia.apri', (bersaglio) => apri(bersaglio))
+  // Pulizia esplicita degli agenti finiti di un bot (SPAWNED) e ripristino di quelli nascosti in Regia.
+  orca.panels.handle('regia.spawned.pulisci', (chiesta) => pulisciSpawned(chiesta))
+  orca.panels.handle('regia.spawned.ripristina', (chiesta) => ripristinaSpawned(chiesta))
   // Un'opzione premuta nella coda: la scelta va al bot dell'impostazione, se c'è. Solo da un clic nel pannello, mai da un giro.
   orca.panels.handle('regia.scelta', (chiesta) => scegli(chiesta))
   // Il menu «Send choices to» della Queue: quale bot riceve le scelte. Non manda niente.
@@ -927,6 +1191,18 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   orca.panels.handle('regia.runs.dettaglio', (chiesta) => revisione.runsDettaglio(chiesta))
   orca.panels.handle('regia.runs.azione', (chiesta) => revisione.runsAzione(chiesta))
   orca.panels.handle('regia.runs.pulisci', () => revisione.pulisci())
+  orca.panels.handle('regia.runs.messaggi', async (chiesta) => {
+    const esito = await revisione.pulisciMessaggi(chiesta)
+    if (esito.ok && chiesta && typeof chiesta === 'object' && (chiesta as { azione?: unknown }).azione !== 'conta') {
+      runsNascostiCache.caricati = false
+      try {
+        await tutto()
+      } catch (e) {
+        orca.log('unbound main refresh: ' + messaggio(e))
+      }
+    }
+    return esito
+  })
   orca.panels.handle('regia.runs.scansione', (chiesta) => revisione.scansione(chiesta ?? undefined))
   orca.panels.handle('regia.runs.doctor', (chiesta) => revisione.doctor(chiesta?.forza === true))
   orca.panels.handle('regia.uso', (chiesta) => {

@@ -788,6 +788,11 @@ export function contaFigli(figli) {
   const fatti = n('finito') + n('fermo')
   return { attivi: freschi.filter(ATTIVO).length, fatti, vecchi, peggiore: n('aspetta') ? 'aspetta' : n('errore') ? 'errore' : n('lavoro') ? 'lavoro' : 'finito', parole: [[n('lavoro'), T.stato.working], [n('aspetta'), T.stato.waitingOnYou], [n('errore'), T.stato.failed], [fatti, T.stato.done], [vecchi, T.fermo.notUpdated]].filter(([x]) => x).map(([x, t]) => `${x} ${t}`).join(', ') }
 }
+
+/** Un figlio finito che Orca può pulire: ha un handle (`term_...` o `orca_session_id:...`) e non è un sub-agente. */
+export const figlioPulibile = (f) => Boolean(f && f.tipo !== 'sub' && f.terminale && (f.stato === 'finito' || f.stato === 'errore' || f.stato === 'fermo'))
+/** La chiave con cui il pannello riconosce un bot della sezione SPAWNED (server + id). */
+export const chiaveBotSpawned = (b) => `${b?.server?.via || ''}:${b?.id || ''}`
 /**
  * I figli di un nodo: un bollino col numero di quelli attivi, a cavallo dell'angolo in alto a sinistra, e
  * una fila di nodini appesi sotto, ognuno col suo filo. Un quadretto è un worker o un agente in un
@@ -1467,26 +1472,47 @@ function tabellaBot(b, ora, n, q, vista) {
   const figli = b.figli || [], totali = contaFigli(figli)
   const fermi = b.worker.filter((w) => !w.agenti.length).length
   const SEGNO_FIGLIO = { lavoro: 'lavoro', aspetta: 'aspetta', finito: 'finito', errore: 'errore', fermo: 'fermo' }
+  const botSpawned = chiaveBotSpawned(b)
+  const pulibili = figli.filter(figlioPulibile)
+  const attrsSpawned = `data-spawned-bot="${e(b.id)}" data-spawned-server="${e(b.server?.via || '')}"`
+  const confermaSpawned = vista.spawnedConfirm && vista.spawnedConfirm.bot === b.id && (vista.spawnedConfirm.server || '') === (b.server?.via || '')
+  const feedbackSpawned = (vista.spawnedFeedback || {})[botSpawned]
   const righeFigli = figli.slice(0, 6).map((f) => {
     const kk = SEGNO_FIGLIO[f.stato] || 'fermo'
     const w = f.apri ? b.worker.find((x) => x.percorso === f.apri.percorso && x.server === f.apri.server) : null
     const ctl = w ? controlli(w.pr) : ''
     const nome = f.apri ? `<button type="button" class="collega nome"${apri(f.apri)}>${e(f.nome)}</button>` : `<span class="nome-figlio">${e(f.nome)}</span>`
     if (f.vecchio) return `<li class="c-fermo vecchio">${segno('fermo')}<span>${nome} ${nonAggiornato(0)}<span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span></span></span></li>`
+    const pulisci = figlioPulibile(f)
+      ? ` <button type="button" class="tasto mini pulisci-figlio" data-spawned-pulisci="1" ${attrsSpawned} data-spawned-chiave="${e(f.chiave)}" title="${e(T.bot.cleanOne)}" aria-label="${e(T.bot.cleanOneAria(f.nome))}">×</button>`
+      : ''
     return `<li class="c-${kk}">${segno(kk)}<span>${nome} <span class="vivo">${STATO_FIGLIO[f.stato] || e(f.stato)}${f.da ? T.tempo.forDur(durata((ora - f.da) / 1000)) : ''}</span>
-      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${T.pr.num(e(w.pr.numero))} ${e(w.pr.stato)}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(w.pr.controlli || T.pr.none))}</span>` : ''}</span></span></li>`
+      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${T.pr.num(e(w.pr.numero))} ${e(w.pr.stato)}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(w.pr.controlli || T.pr.none))}</span>` : ''}</span>${pulisci}</span></li>`
   }).join('')
   const subFatti = b.subConclusi ? ` <span class="muto">· ${T.bot.subFinished(plurale(b.subConclusi, ...T.n.subAgent))}</span>` : ''
+  const azioniSpawned = [
+    pulibili.length ? `<button type="button" class="tasto mini" data-spawned-pulisci="1" ${attrsSpawned}>${e(T.bot.cleanN(pulibili.length))}</button>` : '',
+    b.figliNascosti ? `<button type="button" class="tasto mini" data-spawned-ripristina="1" ${attrsSpawned}>${e(T.bot.restoreHidden(b.figliNascosti))}</button>` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const confermaSpawnedHtml = confermaSpawned
+    ? `<div class="spawned-conferma"><p>${e(T.bot.cleanConfirm((vista.spawnedConfirm.chiavi || []).length))}</p><p class="azioni"><button type="button" class="tasto" data-spawned-conferma="1">${e(T.bot.cleanConfirmButton)}</button> <button type="button" class="tasto" data-spawned-annulla="1">${e(T.revisione.cancel)}</button></p></div>`
+    : ''
+  const feedbackSpawnedHtml = feedbackSpawned
+    ? `<p class="runs-feedback ${feedbackSpawned.stato === 'ok' ? 'c-verde' : feedbackSpawned.stato === 'attesa' ? 'muto' : 'c-errore'}">${e(feedbackSpawned.stato === 'ok' ? `✓ ${feedbackSpawned.testo}` : feedbackSpawned.stato === 'attesa' ? feedbackSpawned.testo : `✗ ${feedbackSpawned.testo}`)}</p>`
+    : ''
+  const extraSpawned = `${azioniSpawned ? ` <span class="spawned-azioni">${azioniSpawned}</span>` : ''}${confermaSpawnedHtml}${feedbackSpawnedHtml}`
   const lavori = figli.length
-    ? `<b class="num">${figli.length}</b> ${T.bot.started}: ${[['lavoro', T.stato.working, 'lavoro'], ['aspetta', T.stato.waitingOnYou, 'aspetta'], ['errore', T.stato.failed, 'errore']].map(([st, t, kk]) => [figli.filter((f) => f.stato === st && !f.vecchio).length, t, kk]).filter(([x]) => x).map(([x, t, kk]) => `<span class="c-${kk} vivo">${x} ${t}</span>`).concat(totali.fatti ? [`<span class="muto">${totali.fatti} ${T.stato.done}</span>`] : [], totali.vecchi ? [`<span class="non-agg">${totali.vecchi} ${T.fermo.notUpdated}</span>`] : []).join(', ')}${subFatti}<ul class="righe">${righeFigli}${figli.length > 6 ? `<li class="muto"><span></span><span>${T.bot.andMore(figli.length - 6)}</span></li>` : ''}</ul>${fermi ? `<span class="muto">${T.bot.andIdleTabs(plurale(fermi, ...T.n.idleTab))}</span>` : ''}`
-    : `<span class="muto">${T.bot.noAgents}${fermi ? `, ${plurale(fermi, ...T.n.idleTab)}` : ''}</span>${subFatti}`
+    ? `<b class="num">${figli.length}</b> ${T.bot.started}: ${[['lavoro', T.stato.working, 'lavoro'], ['aspetta', T.stato.waitingOnYou, 'aspetta'], ['errore', T.stato.failed, 'errore']].map(([st, t, kk]) => [figli.filter((f) => f.stato === st && !f.vecchio).length, t, kk]).filter(([x]) => x).map(([x, t, kk]) => `<span class="c-${kk} vivo">${x} ${t}</span>`).concat(totali.fatti ? [`<span class="muto">${totali.fatti} ${T.stato.done}</span>`] : [], totali.vecchi ? [`<span class="non-agg">${totali.vecchi} ${T.fermo.notUpdated}</span>`] : []).join(', ')}${subFatti}<ul class="righe">${righeFigli}${figli.length > 6 ? `<li class="muto"><span></span><span>${T.bot.andMore(figli.length - 6)}</span></li>` : ''}</ul>${fermi ? `<span class="muto">${T.bot.andIdleTabs(plurale(fermi, ...T.n.idleTab))}</span>` : ''}${extraSpawned}`
+    : `<span class="muto">${T.bot.noAgents}${fermi ? `, ${plurale(fermi, ...T.n.idleTab)}` : ''}</span>${subFatti}${extraSpawned}`
 
   const prossime = b.automazioni.filter((a) => a.attiva && a.prossima).sort((x, y) => x.prossima - y.prossima)
   const auto = prossime[0]
   const automazione = auto ? `${e(auto.nome)} <b class="num">${tra(auto.prossima, ora)}</b> <span class="muto">· ${e(regola(auto.regola))}${auto.controlloPrima ? ` · ${T.bot.runsOnlyIfNeeded}` : ''}${prossime.length > 1 ? ` · ${T.bot.andMore(prossime.length - 1)}` : ''}</span>` : `<span class="muto">${b.automazioni.length ? plurale(b.automazioni.length, ...T.n.automationOff) : T.bot.noAutomations}</span>`
   const detto = chat && chat.ultimoDetto ? `${e(chat.ultimoDetto)}${chat.ultimaAttivita ? ` <span class="muto">(${fa(chat.ultimaAttivita, ora)})</span>` : ''}` : `<span class="muto">${T.bot.nothingRecent}</span>`
 
-  return chiude(`<table class="tab"><tbody>${riga(T.bot.rows.now, adesso)}${riga(T.bot.rows.items, item)}${riga(T.bot.rows.spawned, lavori, !figli.length && !b.subConclusi && !fermi)}${riga(T.bot.rows.next, automazione, !auto)}${riga(T.bot.rows.said, detto, !(chat && chat.ultimoDetto))}</tbody></table>`)
+  return chiude(`<table class="tab"><tbody>${riga(T.bot.rows.now, adesso)}${riga(T.bot.rows.items, item)}${riga(T.bot.rows.spawned, lavori, !figli.length && !b.subConclusi && !fermi && !b.figliNascosti && !feedbackSpawned && !confermaSpawned)}${riga(T.bot.rows.next, automazione, !auto)}${riga(T.bot.rows.said, detto, !(chat && chat.ultimoDetto))}</tbody></table>`)
 }
 
 const previstoHtml = (nome, n = 0) => `<article class="bot previsto" data-bot="${e(nome)}" tabindex="-1"><span class="tag">${nn(n)} ${T.bot.comingSoonTag}</span>
@@ -2192,7 +2218,12 @@ function dettaglioRuns(row, ctx) {
     .map((w) => `<li><span class="mono">${e(w.dispatchId || '')}</span> · ${e(T.runs.workerState(w.state, w.liveness))}${w.agent ? ` · ${e(w.agent)}` : ''}${w.terminal ? ` · ${e(w.terminal)}` : ''}</li>`)
     .join('')
   const warn = (det.warnings || []).map((w) => `<p class="muto">${e(w)}</p>`).join('')
+  const pulisciUnbound =
+    row.runId === 'run_unbound'
+      ? `<p class="azioni"><button type="button" class="tasto" data-runs-unbound="1" data-runs-id="${e(row.id)}">${e(T.runs.cleanUnbound)}</button></p>`
+      : ''
   return `<div class="runs-dettaglio">
+    ${pulisciUnbound}
     ${det.spec ? `<h4>${e(T.runs.spec)}</h4><pre class="runs-pre">${e(det.spec)}</pre>` : ''}
     ${det.result ? `<h4>${e(T.runs.result)}</h4><pre class="runs-pre">${e(det.result)}</pre>` : ''}
     <h4>${e(T.runs.messages)} <small>${(det.messages || []).length}</small></h4>
@@ -2206,14 +2237,43 @@ function dettaglioRuns(row, ctx) {
   </div>`
 }
 
+/** Il riquadro di conferma per il mail di `run_unbound`: due strade distinte, «Hide in Regia» e «Clean in Orca». */
+function bloccoUnbound(row, ctx) {
+  const conferma = ctx.unboundConfirm
+  if (!conferma || conferma.host !== row.host || (conferma.runId || 'run_unbound') !== row.runId) return ''
+  const run = (ctx.runs || []).find((r) => r.host === row.host && r.runId === row.runId)
+  const group = conferma.groupMessages ?? run?.messages?.length ?? row.messages?.length ?? 0
+  const total = conferma.totalMessages ?? (ctx.runs || []).filter((r) => r.host === row.host).reduce((n, r) => n + (r.messages?.length || 0), 0)
+  const totale = conferma.truncated ? `at least ${total}` : `${total}`
+  if (!group && !total) {
+    return `<div class="runs-unbound-conferma"><p class="muto">${e(T.runs.unboundNoMessages)}</p><p class="azioni"><button type="button" class="tasto" data-runs-unbound-annulla="1">${e(T.revisione.cancel)}</button></p></div>`
+  }
+  const conteggi = conferma.truncated
+    ? `${group} message(s) in this group; at least ${total} orchestration message(s) across this host.`
+    : T.runs.unboundCounts(group, total)
+  return `<div class="runs-unbound-conferma">
+    <p class="muto">${e(conteggi)}</p>
+    <div class="unbound-opzione">
+      <p><b>${e(T.runs.unboundHideTitle)}</b> — ${e(T.runs.unboundHideHint(group))}</p>
+      <p class="azioni"><button type="button" class="tasto" data-runs-unbound-azione="nascondi">${e(T.runs.unboundHideButton)}</button></p>
+    </div>
+    <div class="unbound-opzione pericolo">
+      <p><b>${e(T.runs.unboundOrcaTitle)}</b> — ${e(T.runs.unboundOrcaWarning(totale, group))}</p>
+      <p class="azioni"><button type="button" class="tasto pericolo" data-runs-unbound-azione="azzera">${e(T.runs.unboundCleanButton)}</button> <button type="button" class="tasto" data-runs-unbound-annulla="1">${e(T.revisione.cancel)}</button></p>
+    </div>
+  </div>`
+}
+
 function rigaRuns(row, ctx) {
   const ora = ctx.ora
   const espansa = (ctx.espansi || []).includes(row.id)
   const rispondo = ctx.rispondi === row.id
   const k = rigaUrgente(row) ? 'errore' : rigaPronta(row) ? 'aspetta' : rigaLavoro(row) ? 'lavoro' : 'finito'
+  const unbound = row.runId === 'run_unbound'
   const azioni = []
   azioni.push(`<button type="button" class="tasto" data-runs-espandi="${e(row.id)}">${e(espansa ? T.runs.hideDetails : T.runs.details)}</button>`)
   azioni.push(`<button type="button" class="tasto" data-runs-azione="open" data-runs-id="${e(row.id)}">${e(T.runs.open)} ›</button>`)
+  if (unbound) azioni.push(`<button type="button" class="tasto" data-runs-unbound="1" data-runs-id="${e(row.id)}">${e(T.runs.cleanUnbound)}</button>`)
   if (row.messageId) azioni.push(`<button type="button" class="tasto" data-runs-apri-rispondi="${e(row.id)}">${e(T.runs.reply)}</button>`)
   if (row.canReassess && row.ticketStatus !== 'no-router') azioni.push(`<button type="button" class="tasto" data-runs-azione="reassess" data-runs-id="${e(row.id)}">${e(T.runs.reassess)}</button>`)
   if (rigaPronta(row)) azioni.push(`<button type="button" class="tasto" data-rev-azione="completa" data-rev-id="${e(row.id)}">${e(T.runs.confirmDone)}</button>`)
@@ -2235,6 +2295,7 @@ function rigaRuns(row, ctx) {
     <p class="runs-meta"><span>${e(row.runName || row.runId)}</span><span>${e(row.agent || '')}</span><span>${e(row.workspaceName || row.workspace || '—')}</span>${row.projectName && row.projectName !== row.workspaceName ? `<span>${e(row.projectName)}</span>` : ''}<span>${e(tempoBreve(Date.parse(row.updatedAt) || 0, ora))}</span></p>
     <p class="runs-sommario">${e(row.summary || '')}</p>
     ${rigaFeedback(row.id, ctx)}
+    ${unbound ? bloccoUnbound(row, ctx) : ''}
     ${espansa ? dettaglioRuns(row, ctx) : ''}
     ${modulo}
     <p class="azioni">${azioni.join('')}</p>
@@ -2297,7 +2358,9 @@ export function runs(q, ora, stato) {
     espansi: s.espansiRuns || [],
     dettagli: s.dettagliRuns || {},
     rispondi: s.rispondiRuns || '',
-    feedback: s.feedbackRuns || {}
+    feedback: s.feedbackRuns || {},
+    runs: snap?.runs || [],
+    unboundConfirm: s.unboundConfirm || null
   }
   const gruppi = raggruppaRighe(visibili, s.runsFiltro?.gruppo || 'run')
   const progetti = [...new Set(baseScope.map((r) => r.project).filter(Boolean))].sort()
@@ -2314,8 +2377,14 @@ export function runs(q, ora, stato) {
   const elenco = visibili.length
     ? gruppi
         .map(
-          (g) =>
-            `<section class="runs-gruppo"><h2>${e(g.name)} <small>${g.rows.length}</small></h2>${g.rows.map((r) => rigaRuns(r, ctx)).join('')}</section>`
+          (g) => {
+            const primo = g.rows[0]
+            const pulisciGruppo =
+              primo && primo.runId === 'run_unbound'
+                ? ` <button type="button" class="tasto mini" data-runs-unbound="1" data-runs-host="${e(primo.host)}" data-runs-run="run_unbound" data-runs-id="${e(primo.id)}">${e(T.runs.cleanUnbound)}</button>`
+                : ''
+            return `<section class="runs-gruppo"><h2>${e(g.name)} <small>${g.rows.length}</small>${pulisciGruppo}</h2>${g.rows.map((r) => rigaRuns(r, ctx)).join('')}</section>`
+          }
         )
         .join('')
     : `<p class="niente">${e(T.runs.empty)}</p>`
@@ -2354,7 +2423,7 @@ export function runs(q, ora, stato) {
       ${filtroProgetto}${filtroAgente}${filtroGruppo}
       <label class="rev-filtro rev-cerca"><span>${e(T.runs.search)}</span><input data-runs-query value="${e(fr.query)}" type="search" placeholder="${e(T.runs.search)}" aria-label="${e(T.runs.searchAria)}"></label>
     </div>
-    ${hiddenHint}${hintCache}${avvisi}
+    ${hiddenHint}${hintCache}${rigaFeedback('__unbound', ctx)}${avvisi}
     ${elenco}
     ${gruppiCompletati}
     ${saluteRuns(s, ora)}`

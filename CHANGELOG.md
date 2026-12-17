@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0 — 2026-12-17
+
+Regia 0.12.0 adds explicit click-to-clean controls for two long-lived lists, synchronizing real Orca state where the CLI allows it and keeping local dismissals honest where it does not.
+
+### New
+
+- **Bot SPAWNED cleanup.** The **spawned** section of each Bot card now offers a compact **Clean** button when the bot has finished, failed or stopped agents with an Orca handle, plus a small per-entry action. A compact inline confirmation states what will happen before any write. On confirm, Regia re-reads fresh `worktree ps`, `bot work list` and `worker-list --limit 100 --full` on that bot's host (including paired servers via `--environment`):
+  - a matched settled orchestration worker is released first with `orca orchestration worker-release --dispatch <id>`; `released` and `already_released` count as cleaned, while `release_pending`, `release_unknown`, user-kept/retained terminals and release errors are handled without forcing;
+  - terminal agents with a `term_...` address and no usable supervised release are closed with `orca terminal close --terminal <handle>`;
+  - structured chat sessions (`orca_session_id:...`) cannot be closed through Orca's CLI: Regia persists a local dismissal in plugin storage (`spawned.hidden`, scoped by host + bot + child key/address) and reports clearly that Orca chat tabs can only be closed in Orca; it never fakes Orca deletion.
+  - Working (`lavoro`) and waiting (`aspetta`) agents are never cleaned, and Claude sub-agents (`tipo: 'sub'`) have no Orca handle and are excluded. Hidden entries disappear from the Bot card, diagram and spawned lists (and can be restored with **N hidden · restore**); new entries still show, and a dismissal is forgotten once Orca no longer lists the entry. After cleanup Regia forces a fresh read round and invalidates the Run/Review snapshot cache so counts, status bar and notifications follow.
+- **`run_unbound` / "Mail from terminals in no Run" cleanup.** The no-router card for `run_unbound` (and its detail and grouped header) now offers **Clean** with an honest inline confirmation showing the group message count and the total orchestration message count across that Orca host:
+  - **Hide in Regia** persists the dismissed message ids in plugin storage (`runs.messages.hidden`) so the card disappears immediately and after reload, with no Orca write; new message ids surface the card again.
+  - **Clean in Orca** warns explicitly that it calls `orca orchestration reset --messages`, deletes **all** orchestration messages on that host across every Run (not only this group), and cannot be undone. It requires an explicit confirm flag and runs only after that click. On success Regia clears local dismissals for that host, invalidates the Run/inbox caches, re-reads fresh, clears `review-runs-v1` records for `run_unbound`, recomposes the picture and updates the scan summary, status bar and notifications; `run_unbound` with 0 messages, no tasks and no workers no longer appears in the main Runs list/counts. On failure local state stays unchanged and the error is shown.
+- **Run_unbound as a visible no-router card.** `run_unbound` with mail is now a first-class no-router pending card (counted in `stats.noRouterRuns`, status bar and queue scan) instead of a "Run has its Router back" working row; its fingerprint includes its visible messages.
+- **New explicit CLI write whitelist entries:** `orchestration worker-release --dispatch <id>`, `terminal close --terminal <handle>` and `orchestration reset --messages`, with their own validating argument builders and `--environment` support. They are only reachable from confirmed click handlers, never from read rounds. `argomentiDi` refuses to build them outside those handlers.
+- No manifest settings or capabilities were added; `engines.orca` remains `>=1.4.299`. Version bumped to 0.12.0.
+
 ## 0.11.0 — 2026-12-17
 
 Regia 0.11.0 adds Usage / Context Insights on top of the 0.10.0 Review, Runs and Health work. It is an independent MIT implementation; it references the behavior of LeriusLei/orca-context (GPL-3.0) and dsh-context without copying their code, comments or assets. Existing views, paired-server behavior, choices, colours and tests are retained.

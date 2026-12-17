@@ -2,11 +2,11 @@
 // di stato facoltativo (modello, sforzo, contesto, cache, file toccati, incroci: spento se non se ne
 // indica uno) e, nelle case dei bot, i bot.json (quale foto profilo hanno in Orca) e l'immagine di chi ne ha caricata una.
 //
-// In lettura, con un'eccezione voluta e spenta finché non la si accende: la scelta su una domanda della
-// coda. I comandi sono un elenco fisso scritto qui sotto (`COMANDI`); in lettura tutti tranne `scelta` e
-// `sceltaChat`, che mandano un messaggio di stato al bot scelto nel menu «Send choices to» della Queue
-// quando si preme un'opzione nella coda (`mandaScelta`), mai da soli, e mai senza un bot scelto. Nessun
-// comando scrive a un agente o a un terminale, e nessuno risponde a un item: è il bot che scrive la scelta.
+// In lettura, con le eccezioni volute e solo su clic esplicito: la scelta su una domanda della coda
+// (`scelta` / `sceltaChat`, spenta finché non la si accende), la pulizia degli agenti finiti di un bot
+// (`rilasciaOperaio`, `chiudiTerminale`), e la pulizia dei messaggi di orchestrazione (`azzeraMessaggi`,
+// globale e distruttiva). I comandi sono un elenco fisso scritto qui sotto (`COMANDI`); nessun comando
+// parte mai da un giro di lettura.
 //
 // Una sola lettura fuori da lì, e solo se `bot list` dà almeno un bot su un server abbinato: il `localStorage` dell'app
 // di Orca (`depositoOrca`), per la foto profilo di quei bot, che la CLI non dà. Ne escono id, nome e avatar; niente altro.
@@ -73,7 +73,14 @@ export const COMANDI = {
   rispostaSessione: ['agent', 'send', '--id', '{sessione}', '--text', '{testo}'],
   apriChatBot: ['bot', 'chats', 'open', '--chat={chat}', '--bot={botNome}', '--focus'],
   // Riapre una chat di Bot chiusa prima di mandarle una risposta.
-  riapriChatBot: ['bot', 'chats', 'open', '--chat={chat}', '--bot={botNome}']
+  riapriChatBot: ['bot', 'chats', 'open', '--chat={chat}', '--bot={botNome}'],
+  // Pulizia esplicita degli agenti finiti di un bot (solo da un clic confermato nel pannello):
+  // rilascia il terminale di un worker supervisionato concluso, oppure chiude un terminale `term_...`.
+  rilasciaOperaio: ['orchestration', 'worker-release', '--dispatch', '{consegna}'],
+  chiudiTerminale: ['terminal', 'close', '--terminal', '{terminale}'],
+  // Pulizia globale dei messaggi di orchestrazione (`orca orchestration reset --messages`): cancella
+  // TUTTI i messaggi di quel computer/server, non solo quelli di run_unbound. Solo dopo conferma esplicita.
+  azzeraMessaggi: ['orchestration', 'reset', '--messages']
 } as const
 export type NomeComando = keyof typeof COMANDI
 
@@ -81,6 +88,8 @@ export type NomeComando = keyof typeof COMANDI
 export const ID_BOT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** L'id di una consegna come lo dà `worker-list` (`ctx_…`): lettere, cifre, `_` e `-`, mai un `-` in testa. Solo così entra in un comando. */
 export const ID_CONSEGNA = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
+/** L'handle di un terminale `worktree ps` (`term_…`), mai di una chat strutturata (`orca_session_id:…`). */
+export const ID_TERMINALE = /^term_[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/
 /** Dove Orca mette la sua CLI su macOS: solo lì si prova, dopo il percorso delle impostazioni e prima di `orca` nel PATH. */
 export const ORCA_APP = '/Applications/Orca.app/Contents/Resources/bin/orca'
 /** La macchina su cui gira il worker, per quanto serve a trovare la CLI. Le prove ne passano una finta. */
@@ -341,10 +350,12 @@ function aServer(comando: string, server?: string): string[] {
 
 export function argomentiDi(comando: NomeComando, bot?: string, server?: string): string[] {
   const modello: readonly string[] = COMANDI[comando]
+  // Le scritture esplicite hanno i loro costruttori e i loro controlli: mai da un giro o da `argomentiDi`.
+  if (comando === 'chiudiTerminale' || comando === 'rilasciaOperaio' || comando === 'azzeraMessaggi') throw new Error(`${comando} needs its own explicit action builder`)
   // `item1`, `scelta` e `sceltaChat` hanno i loro controlli: passano solo da `argomentiCon`; `sforzo` da `argomentiSforzo`.
   if (modello.includes('{item}') || modello.includes('{oggetto}')) throw new Error(`${comando} needs argomentiCon`)
-  if (modello.includes('{consegna}')) throw new Error(`${comando} needs argomentiSforzo`)
-  if (modello.some((a) => /\{(?:limite|run|sessione|botNome|messaggio|testo|payload|chat)\}/.test(a))) throw new Error(`${comando} needs its own argomenti builder`)
+  if (modello.includes('{consegna}')) throw new Error(comando === 'sforzo' ? `${comando} needs argomentiSforzo` : `${comando} needs its own argomenti builder`)
+  if (modello.some((a) => /\{(?:limite|run|sessione|botNome|messaggio|testo|payload|chat|terminale)\}/.test(a))) throw new Error(`${comando} needs its own argomenti builder`)
   if (modello.includes('{bot}')) {
     if (!bot || !ID_BOT.test(bot)) throw new Error(`invalid bot id for ${comando}`)
     return [...modello.map((a) => (a === '{bot}' ? bot : a)), ...aServer(comando, server), '--json']
@@ -356,6 +367,25 @@ export function argomentiDi(comando: NomeComando, bot?: string, server?: string)
 export function argomentiSforzo(consegna: string): string[] {
   if (!ID_CONSEGNA.test(consegna)) throw new Error('invalid dispatch id for sforzo')
   return [...COMANDI.sforzo.map((a) => (a === '{consegna}' ? consegna : a)), '--json']
+}
+
+/** `terminal close --terminal <handle>`: solo da un clic confermato; un handle che non è `term_…` lo ferma. */
+export function argomentiChiudiTerminale(terminale: string, server?: string): string[] {
+  const handle = String(terminale ?? '').trim()
+  if (!ID_TERMINALE.test(handle)) throw new Error('invalid terminal handle for terminal close')
+  return [...COMANDI.chiudiTerminale.map((a) => (a === '{terminale}' ? handle : a)), ...aServer('chiudiTerminale', server), '--json']
+}
+
+/** `orchestration worker-release --dispatch <id>`: solo da un clic confermato; un id non valido lo ferma. */
+export function argomentiRilasciaOperaio(consegna: string, server?: string): string[] {
+  const id = String(consegna ?? '').trim()
+  if (!ID_CONSEGNA.test(id)) throw new Error('invalid dispatch id for worker-release')
+  return [...COMANDI.rilasciaOperaio.map((a) => (a === '{consegna}' ? id : a)), ...aServer('rilasciaOperaio', server), '--json']
+}
+
+/** `orchestration reset --messages`: solo dopo una conferma esplicita, perché cancella tutti i messaggi di quel computer. */
+export function argomentiAzzeraMessaggi(server?: string): string[] {
+  return [...COMANDI.azzeraMessaggi, ...aServer('azzeraMessaggi', server), '--json']
 }
 
 /** L'id di un Run: `run_…`, lettere, cifre, `_` e `-`. Solo così entra in un comando. */
@@ -901,7 +931,17 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   const diPosto = async (posto: string, cosa: keyof DiPosto): Promise<any> => {
     const r = await prova(cosa, undefined, false, posto)
     const p = tieni(posto)
-    if (r) posti[posto] = { ...p, [cosa]: (r[CAMPO[cosa]] ?? []).map((x: any) => (cosa === 'schede' && x && typeof x === 'object' ? { ...x, _server: posto || undefined } : x)) }
+    if (r) {
+      posti[posto] = {
+        ...p,
+        [cosa]: (r[CAMPO[cosa]] ?? []).map((x: any) => {
+          if (!x || typeof x !== 'object') return x
+          if (cosa === 'schede') return { ...x, _server: posto || undefined }
+          if (cosa === 'posta' && posto) return { ...x, _server: posto }
+          return x
+        })
+      }
+    }
     return r
   }
   // Con i server accesi le schede di questo computer si leggono per prime: la loro risposta dice quali server ha

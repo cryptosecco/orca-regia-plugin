@@ -166,6 +166,8 @@ export type Bot = {
    * chi lavora, chi ha finito. Vuoto: nessuno (o non si sa: senza CLI restano solo i sub-agenti).
    */
   figli?: Figlio[]
+  /** Quanti figli sono stati nascosti localmente nella scheda del bot (restano finché Orca li elenca). */
+  figliNascosti?: number
   /** Quanti sub-agenti delle sue sessioni hanno già finito. Null: non si sa. */
   subConclusi?: number | null
   automazioni: Quadro['automazioni']
@@ -194,6 +196,8 @@ export type Figlio = {
   sforzo?: string
   /** Un sub-agente visto nell'ultimo file di stato, che ora è fermo: c'era allora, adesso non si sa. */
   vecchio?: boolean
+  /** L'indirizzo Orca dell'agente (`term_...` o `orca_session_id:...`), quando c'è: serve alla pulizia. */
+  terminale?: string | null
   da: number | null
   apri: Bersaglio | null
 }
@@ -557,6 +561,39 @@ export interface EsitoRunsAzione extends EsitoAzione {
 
 export interface EsitoRunsPulizia extends EsitoAzione {
   cleaned: number
+}
+
+export interface EsitoSpawnedVoce {
+  chiave: string
+  nome: string
+  esito: 'cleaned' | 'hidden' | 'kept' | 'failed'
+  motivo?: string
+}
+
+export interface EsitoSpawnedPulizia {
+  ok: boolean
+  message: string
+  cleaned: number
+  hidden: number
+  kept: number
+  failed: number
+  items: EsitoSpawnedVoce[]
+  quadro?: Quadro
+}
+
+export interface EsitoSpawnedRipristino {
+  ok: boolean
+  message: string
+  restored: number
+  quadro?: Quadro
+}
+
+export interface EsitoRunsMessaggi extends EsitoAzione {
+  hidden?: number
+  cleared?: number
+  totalMessages?: number
+  groupMessages?: number
+  truncated?: boolean
 }
 
 export interface EsitoScansione extends EsitoAzione {
