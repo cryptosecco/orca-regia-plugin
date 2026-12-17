@@ -1327,7 +1327,9 @@ test('a choice sent to a server is not forgotten while that server is silent or 
   f.stato.assente = true
   ora += 5000
   const assente = await worker.request('regia.aggiorna')
-  assert.equal(assente.coda.voci.some((v: any) => v.uid === CLIC.item), true)
+  // The choice was already sent for this question: the queue hides it locally while the real Orca item stays.
+  assert.equal(assente.coda.voci.some((v: any) => v.uid === CLIC.item), false)
+  assert.ok((assente.bot.find((b: any) => b.id === QUILL)?.item || []).some((i: any) => i.stato === 'needs_you'), 'real Orca item stays in bot data')
   assert.ok(chiave in (host.data().storage['scelte.inviate'] as object))
   // The worker restarts while it is left out: there is nothing to keep on screen, and the memory stays then too.
   const salvato = structuredClone(host.data().storage)
@@ -2124,13 +2126,13 @@ const DODICI = { item: `${ATLAS}:demo-12`, evento: 'ev-12', q: 0, o: 1 }
 /** The «Send choices to» menu set to a bot, as the plugin's storage keeps it. */
 const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id, nome: b.name } })
 
-test('the manifest keeps the capabilities and execution of 0.8.4 and adds the Review/Runs settings of 0.10.0', async () => {
+test('the manifest keeps the capabilities and execution of 0.8.4 and adds the Review/Runs, Usage settings of 0.11.0', async () => {
   // The bot that receives choices is picked in the panel and kept in the plugin's storage, not in a setting:
   // a new setting would count as more access, and Orca would ask everyone to approve the update again.
   const { readFileSync } = await import('node:fs')
   const m = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
   assert.equal(m.execution, 'trusted-worker')
-  assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
+  assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'history:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
   assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), [
     'queueBot',
     'titleFormat',
@@ -2151,7 +2153,15 @@ test('the manifest keeps the capabilities and execution of 0.8.4 and adds the Re
     'includeBots',
     'includeRemoteHosts',
     'seedExistingDoneOnFirstRun',
-    'hiddenWorkspaces'
+    'hiddenWorkspaces',
+    'usageDefaultRange',
+    'usageInputUsdPerM',
+    'usageOutputUsdPerM',
+    'usageTrendGranularity',
+    'usageTrendMode',
+    'usageFleetVisible',
+    'usageToolOrder',
+    'usageFileOrder'
   ])
   assert.deepEqual(Object.keys(m.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
 })
@@ -2211,7 +2221,7 @@ test('choices to the bot that owns the item: one status message in the item\'s c
   assert.equal(f.invii.length, 1)
   assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--item', '12', '--type', 'status', '--subject', 'Regia · choice · item 12', '--body-file', '-', '--json'])
   const righe = f.invii[0].ingresso.split('\n')
-  for (const r of ['Your owner chose this with one click in the Regia queue: no typed text.', 'Question: Ship the pricing page with the new copy?', 'Choice: B · «One more review round»', "Please record it on item 12 as your owner's answer."]) assert.ok(righe.includes(r), r)
+  for (const r of ['Your owner chose this with one click in the Regia queue: no typed text.', 'Question: Ship the pricing page with the new copy?', 'Choice: B · «One more review round»', 'Please record the owner choice on item 12: One more review round']) assert.ok(righe.includes(r), r)
   assert.ok(righe.some((r) => r.startsWith('Item: 12 · ') && r.includes('Approve the pricing page copy')))
   // Another click on the same question sends nothing more; the picture and the plugin's storage remember it.
   assert.deepEqual(await worker.request('regia.scelta', { ...DODICI, o: 0 }), { stato: 'inviata', o: 1, quando: NOW, gia: true })
@@ -2302,7 +2312,7 @@ test('choices to an item that lives in a chat of a group of bots: the bot\'s Hom
   assert.equal((await worker.request('regia.scelta', DODICI)).stato, 'inviata')
   assert.deepEqual(f.invii[0].argomenti, ['orchestration', 'send', '--from', 'regia', '--to', `bot:${ATLAS}`, '--type', 'status', '--subject', 'Regia · choice · item 12', '--body-file', '-', '--json'])
   const righe = f.invii[0].ingresso.split('\n')
-  assert.ok(righe.includes("Please record it on item 12 as your owner's answer."), f.invii[0].ingresso)
+  assert.ok(righe.includes('Please record the owner choice on item 12: One more review round'), f.invii[0].ingresso)
   assert.ok(!righe.some((r) => r.startsWith('Item of:')), f.invii[0].ingresso)
   await attivo?.deactivate()
   attivo = undefined
@@ -2685,4 +2695,162 @@ test('with platform and model hidden in [ prefs ], no worker-show is launched; s
   await worker.request('regia.aggiorna')
   await sfoga()
   assert.deepEqual([...mostrati(f.lanci)].sort(), [...DISPATCH_DEMO].sort())
+})
+
+// ---------- Queue choices resolved locally ----------
+
+const atlasItem = (f: Finte, numero: number): any => {
+  const list = (f.cli[`bot item list --bot ${ATLAS}`] as any)?.items ?? []
+  const item = list.find((i: any) => i.number === numero)
+  assert.ok(item, `item ${numero}`)
+  return item
+}
+const hasQueueItem12 = (q: any): boolean => q.coda.voci.some((v: any) => v.bot === 'Atlas' && v.numero === 12)
+const hasAtlasAttesa12 = (q: any): boolean => q.attese.some((a: any) => a.origine === 'item' && a.chi === 'Atlas' && a.domanda?.evento === 'ev-12')
+
+test('a successful choice hides the item from Queue, Decide now, attese and the status bar at once; same eventId stays hidden, new eventId returns', async () => {
+  const f = finte()
+  const { worker, host } = await monta(f, {}, scelto(BOTS.atlas))
+  const prima = await worker.request('regia.aggiorna')
+  assert.equal(hasQueueItem12(prima), true)
+  assert.equal(hasAtlasAttesa12(prima), true)
+  const decisioniPrima = prima.coda.aspettano
+  const barraPrima = host.callsOf('statusBar.update').at(-1) as any
+  const esito = await worker.request('regia.scelta', DODICI)
+  assert.deepEqual(esito, { stato: 'inviata', o: 1, quando: NOW })
+  const subito = await worker.request('regia.quadro')
+  assert.equal(hasQueueItem12(subito), false, 'leaves the queue immediately')
+  assert.equal(subito.coda.voci.some((v: any) => v.uid === DODICI.item), false)
+  assert.equal(subito.coda.decidi.includes(DODICI.item), false)
+  assert.equal(subito.coda.aspettano, decisioniPrima - 1, 'not counted as waiting on you')
+  assert.equal(hasAtlasAttesa12(subito), false, 'not counted in attese / notifications')
+  assert.equal(subito.bot.find((b: any) => b.nome === 'Atlas')!.item.some((i: any) => i.numero === 12 && i.stato === 'needs_you'), true, 'real Orca item stays in bot data for Overview/Office/Flows')
+  assert.ok(subito.coda.scelteRecenti?.some((s: any) => s.numero === 12 && s.etichetta === 'One more review round' && s.quando === NOW))
+  assert.ok(`${DODICI.item}:ev-12:0` in (host.data().storage['scelte.inviate'] as object))
+  await new Promise((r) => setTimeout(r, 10))
+  const barraDopo = host.callsOf('statusBar.update').at(-1) as any
+  assert.notEqual(barraDopo.tooltip, barraPrima.tooltip)
+  assert.equal(barraDopo.tooltip.includes('Approve the pricing page copy'), false)
+
+  // Re-reading the same question from Orca does not resurrect it.
+  const ancora = await worker.request('regia.aggiorna')
+  assert.equal(hasQueueItem12(ancora), false)
+  assert.equal(hasAtlasAttesa12(ancora), false)
+  // A second click from a stale card sends nothing and says it was already sent.
+  assert.deepEqual(await worker.request('regia.scelta', DODICI), { stato: 'inviata', o: 1, quando: NOW, gia: true })
+  assert.equal(f.invii.length, 1)
+
+  // The bot records the choice: the raw item leaves needs_you. When a later question reopens (even with
+  // the same eventId), the item must appear again.
+  const item = atlasItem(f, 12)
+  item.status = 'in_progress'
+  await worker.request('regia.aggiorna')
+  item.status = 'needs_you'
+  const riaperto = await worker.request('regia.aggiorna')
+  assert.equal(hasQueueItem12(riaperto), true, 'reopened item shows again once the old question left needs_you')
+
+  // A new eventId is a new question and shows right away.
+  await worker.request('regia.scelta', DODICI)
+  assert.equal(hasQueueItem12(await worker.request('regia.quadro')), false)
+  item.question.eventId = 'ev-12-new'
+  const nuovo = await worker.request('regia.aggiorna')
+  assert.equal(hasQueueItem12(nuovo), true, 'new question.eventId shows again')
+  assert.equal(nuovo.coda.decidi.some((uid: string) => uid === DODICI.item), true)
+})
+
+test('a failed send or no bot chosen does not hide the item; a persistent choice survives a worker restart', async () => {
+  // Nobody chosen: the click copies and opens the chat; nothing is sent or hidden.
+  const senzaBot = finte()
+  const m0 = await monta(senzaBot)
+  await m0.worker.request('regia.aggiorna')
+  assert.equal(((await m0.worker.request('regia.scelta', DODICI)) as any).stato, 'spento')
+  assert.equal(hasQueueItem12(await m0.worker.request('regia.quadro')), true)
+  assert.equal(senzaBot.invii.length, 0)
+  await (attivo as any)?.deactivate?.()
+  attivo = undefined
+
+  // The send fails: the item stays, nothing is remembered as sent, and a retry can send it.
+  const f = finte()
+  const m = await monta(f, {}, scelto(BOTS.atlas))
+  await m.worker.request('regia.aggiorna')
+  const vero = f.dip.lanciaCon
+  f.dip.lanciaCon = async () => JSON.stringify({ ok: false, error: { code: 'denied', message: 'no permission' } })
+  const fallito = (await m.worker.request('regia.scelta', DODICI)) as any
+  assert.equal(fallito.stato, 'errore')
+  assert.match(fallito.motivo || '', /no permission/)
+  assert.equal(hasQueueItem12(await m.worker.request('regia.aggiorna')), true, 'failed send keeps the item visible')
+  assert.equal(Object.keys((m.host.data().storage['scelte.inviate'] as object) || {}).length, 0)
+  assert.equal(hasQueueItem12(await m.worker.request('regia.quadro')), true)
+  f.dip.lanciaCon = vero
+  assert.equal(((await m.worker.request('regia.scelta', DODICI)) as any).stato, 'inviata')
+  const salvato = structuredClone(m.host.data().storage)
+  await (attivo as any)?.deactivate?.()
+  attivo = undefined
+
+  // Restart while Orca still says needs_you: the persisted choice still hides the item, and a stale click is ignored.
+  const g = finte()
+  const m2 = await monta(g, {}, salvato)
+  const dopo = (await m2.worker.request('regia.aggiorna')) as any
+  assert.equal(hasQueueItem12(dopo), false, 'hidden after worker restart')
+  assert.equal(hasAtlasAttesa12(dopo), false)
+  assert.ok(dopo.scelte?.[`${DODICI.item}:ev-12:0`])
+  assert.deepEqual(await m2.worker.request('regia.scelta', DODICI), { stato: 'inviata', o: 1, quando: NOW, gia: true })
+  assert.equal(g.invii.length, 0)
+})
+
+test('multi-question items hide only the answered question group; unanswered questions remain visible, and the item leaves when all are answered', async () => {
+  const f = finte()
+  const item = atlasItem(f, 12)
+  item.question.ask = {
+    context: '',
+    questions: [
+      { prompt: 'First question?', options: [{ label: 'Alpha' }, { label: 'Beta' }] },
+      { prompt: 'Second question?', options: [{ label: 'Gamma' }, { label: 'Delta' }] }
+    ]
+  }
+  const { worker } = await monta(f, {}, scelto(BOTS.atlas))
+  const prima = (await worker.request('regia.aggiorna')) as any
+  const voce0 = prima.coda.voci.find((v: any) => v.bot === 'Atlas' && v.numero === 12)
+  assert.equal(voce0.domanda.domande.length, 2)
+
+  const uno = (await worker.request('regia.scelta', { item: DODICI.item, evento: 'ev-12', q: 0, o: 1 })) as any
+  assert.equal(uno.stato, 'inviata')
+  const parziale = (await worker.request('regia.quadro')) as any
+  const voce = parziale.coda.voci.find((v: any) => v.bot === 'Atlas' && v.numero === 12)
+  assert.ok(voce, 'item with an unanswered question stays')
+  assert.equal(voce.domanda.domande.length, 2, 'original indices are kept')
+  assert.equal(voce.domanda.risposte[0].etichetta, 'Beta')
+  assert.equal(voce.domanda.chiede, 'Second question?')
+  assert.equal(parziale.coda.aspettano > 0, true)
+  const V = await import('../panel/viste.js')
+  const html = V.coda(parziale, NOW, {})
+  assert.ok(html.includes('quesito risposto'), 'answered group is hidden with a light record')
+  const tastiQ0 = html.match(new RegExp(`<button[^>]*data-scelta="${DODICI.item}"[^>]*data-q="0"`, 'g')) ?? []
+  const tastiQ1 = html.match(new RegExp(`<button[^>]*data-scelta="${DODICI.item}"[^>]*data-q="1"`, 'g')) ?? []
+  assert.equal(tastiQ0.length, 0, 'answered question group has no option buttons')
+  assert.ok(tastiQ1.length >= 2, 'only the unanswered question has option buttons')
+  assert.ok(html.includes('Choice sent'))
+
+  const due = (await worker.request('regia.scelta', { item: DODICI.item, evento: 'ev-12', q: 1, o: 0 })) as any
+  assert.equal(due.stato, 'inviata')
+  const finito = (await worker.request('regia.quadro')) as any
+  assert.equal(hasQueueItem12(finito), false, 'all questions answered: the item leaves the queue')
+  assert.equal(hasAtlasAttesa12(finito), false)
+  assert.equal(finito.coda.scelteRecenti?.length, 2)
+  assert.equal(f.invii.length, 2)
+})
+
+test('paired server choices hide the item locally, keep the real item, and reappear on a new server eventId', async () => {
+  const f = dueComputer()
+  const { worker, host } = await monta(f, {}, { ...scelto(quill), ...letti('hub') })
+  await worker.request('regia.aggiorna')
+  assert.equal(((await worker.request('regia.scelta', CLIC)) as any).stato, 'inviata')
+  const nascosto = (await worker.request('regia.quadro')) as any
+  assert.equal(nascosto.coda.voci.some((v: any) => v.uid === CLIC.item), false)
+  assert.equal(nascosto.coda.scelteRecenti?.some((s: any) => s.numero === 61 && s.server === 'hub'), true)
+  assert.ok(`${CLIC.item}:ev-s6:0` in (host.data().storage['scelte.inviate'] as object))
+  // A new question eventId on the server brings the item back.
+  f.stato.evento = 'ev-new'
+  const nuovo = (await worker.request('regia.aggiorna')) as any
+  assert.equal(nuovo.coda.voci.some((v: any) => v.uid === CLIC.item && v.domanda?.evento === 'ev-new'), true)
 })

@@ -14,6 +14,21 @@ https://github.com/rengaryang/orca-review-board. The review state machine, Run m
 collection/detail/cache helpers, notification deduplication and Doctor checks were ported
 and rewritten for Regia's TypeScript/HTML style while keeping the same MIT terms.
 
+## Usage / Context Insights (0.11.0)
+
+The Usage / Context Insights view, local log parsers, cost estimation, aggregate model and
+panel implementation added in 0.11.0 were written independently for Regia in an MIT style. Their
+feature set and behavior were informed by reading the public documentation of:
+
+- **LeriusLei/orca-context** (Context Insights for Orca), licensed under GPL-3.0,
+  https://github.com/LeriusLei/orca-context
+- **dsh-context**, https://github.com/bowenliang123/dsh-context
+
+No source code, comments, assets or other copyrightable material from LeriusLei/orca-context
+(GPL-3.0) or dsh-context is copied, ported or included in this repository. The implementation
+here is original MIT-licensed code. Orca's own plugin host API and UI conventions remain subject
+to their respective licenses and terms.
+
 ## Third-party marks
 
 The MIT License covers the plugin's own code and pictures. It does not cover the marks below, which

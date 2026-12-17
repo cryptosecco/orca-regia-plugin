@@ -225,7 +225,10 @@ export function messaggioScelta(x: { numero: number; titolo: string; quesiti: im
     `Choice: ${lettera} · «${rigaPulita(opzione.etichetta, 150)}»${quesito.multi ? ' (more than one can be chosen: this is one of them)' : ''}`,
     `Time: ${oraScelta(x.quando)}`,
     ``,
-    x.diAltro ? `Please record it on item ${x.numero} as your owner's answer, or pass it to the bot that owns it.` : `Please record it on item ${x.numero} as your owner's answer.`
+    `Please record the owner choice on item ${x.numero}: ${rigaPulita(opzione.etichetta, 150)}`,
+    x.diAltro
+      ? `Record it on the item as your owner's answer, or pass it to the bot that owns it, so the item leaves Needs you.`
+      : `Record it as your owner's answer with \`orca bot item set\` (or your usual item update) so the item leaves Needs you.`
   ].join('\n')
   return { oggetto: oggettoScelta(x.numero), corpo }
 }

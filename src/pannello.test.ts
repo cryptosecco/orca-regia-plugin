@@ -290,3 +290,210 @@ test('hostile text is escaped in Review and Runs, and the page never emits raw m
   for (const vivo of ['<img src=x', '<script>alert', 'onerror=alert(1)>']) assert.equal(html.includes(vivo), false, vivo)
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'))
 })
+
+// ---------- Usage / Context Insights panel ----------
+
+const USO_UUID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const FAKE_PASS_KEY = 'pass' + 'word'
+const FAKE_PASS_VALUE = 'hunter' + '2'
+const USO_CODEX = [
+  JSON.stringify({ timestamp: '2026-06-10T03:00:00Z', type: 'session_meta', payload: { id: USO_UUID, cwd: '/Users/alice/projects/demo' } }),
+  JSON.stringify({ timestamp: '2026-06-10T03:00:01Z', type: 'turn_context', payload: { model: 'gpt-5-codex' } }),
+  JSON.stringify({ timestamp: '2026-06-10T03:00:02Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: `Fix /Users/alice token sk-ant-api03-abcdefghijklmnop and ${FAKE_PASS_KEY}=${FAKE_PASS_VALUE}` }] } }),
+  JSON.stringify({ timestamp: '2026-06-10T03:00:03Z', type: 'response_item', payload: { type: 'function_call', name: 'shell', arguments: JSON.stringify({ command: 'npm test' }), call_id: 'c1' } }),
+  JSON.stringify({ timestamp: '2026-06-10T03:00:05Z', type: 'response_item', payload: { type: 'function_call_output', call_id: 'c1', output: 'ok' } }),
+  JSON.stringify({ timestamp: '2026-06-10T03:00:06Z', type: 'token_usage_record', model: 'gpt-5-codex', usage: { input_tokens: 1000, cached_input_tokens: 600, output_tokens: 200, reasoning_output_tokens: 50, total_tokens: 1200 } })
+].join('\n')
+
+const usageSnapshot = (over: Record<string, any> = {}) => ({
+  quando: NOW,
+  sessions: [
+    {
+      key: `local::${USO_UUID}`,
+      sessionId: USO_UUID,
+      agent: 'codex',
+      title: 'Host summary title',
+      workspaceId: null,
+      workspaceName: '',
+      hostId: 'local',
+      hostLabel: 'This computer',
+      branch: null,
+      createdAt: NOW - 5000,
+      updatedAt: NOW - 1000,
+      messageCount: 2,
+      totalTokens: 1200,
+      running: false,
+      source: 'host',
+      dayAttribution: 'lastActive',
+      contextTokens: null,
+      contextWindow: null,
+      costUsd: null,
+      cacheHitRate: null,
+      requests: 0,
+      tools: 0
+    },
+    {
+      key: 'local::bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      sessionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      agent: 'claude',
+      title: 'Unlinked claude session',
+      workspaceId: null,
+      workspaceName: '',
+      hostId: 'local',
+      hostLabel: 'This computer',
+      branch: null,
+      createdAt: NOW - 9000,
+      updatedAt: NOW - 3000,
+      messageCount: 1,
+      totalTokens: 500,
+      running: true,
+      source: 'host',
+      dayAttribution: 'lastActive',
+      contextTokens: null,
+      contextWindow: null,
+      costUsd: null,
+      cacheHitRate: null,
+      requests: 0,
+      tools: 0
+    }
+  ],
+  workspaces: [{ id: 'ws1', name: 'demo' }],
+  history: { available: true, truncated: true, rawCount: 200, scannedWorkspaces: 2, error: null, updatedAt: NOW },
+  settings: { fasciaPredefinita: '7d', tariffaInput: 3, tariffaOutput: 15, granularitaTrend: 'step', modalitaTrend: 'total', fleetVisibile: true, ordineStrumenti: 'time', ordineFile: 'recent' },
+  warnings: [],
+  refreshing: false,
+  ...over
+})
+
+test('Usage view renders overview, charts, heatmap day filter, unlinked matching and session detail actions', () => {
+  const parsed = V.parseUsageImportFiles([{ name: 'rollout-demo.jsonl', size: USO_CODEX.length, text: USO_CODEX }])
+  assert.equal(parsed.ok, true)
+  assert.equal(parsed.sessions[0].sessionId, USO_UUID)
+  assert.equal(parsed.sessions[0].totals.total, 1200)
+  assert.ok(parsed.sessions[0].steps.every((s: any) => s.excerpt.length <= 3000))
+  const local = parsed.sessions[0]
+
+  const baseState = {
+    dati: usageSnapshot(),
+    range: '7d',
+    filtro: { workspace: '__all__', agent: '__all__', day: '', search: '', sort: 'usage' },
+    importi: [local],
+    letto: local,
+    selected: '',
+    detail: { stato: 'idle' },
+    trend: { granularity: 'step', mode: 'total', index: 0, step: null, compare: null, view: 'browser', cumulative: false, category: 'all' },
+    quick: false,
+    importErrors: [],
+    importInfo: { files: 1, events: 6 },
+    matchOpen: true,
+    matches: {},
+    matchWarnings: [],
+    settingsOpen: false,
+    feedback: ''
+  }
+  const overview = V.uso(q, NOW, baseState)
+  for (const piece of [
+    'Usage &amp; Context Insights',
+    'data-uso-range="today"',
+    'data-uso-range="7d"',
+    'data-uso-range="30d"',
+    'data-uso-workspace',
+    'data-uso-agent',
+    'data-uso-search',
+    'data-uso-sort',
+    'data-uso-giorno=',
+    'Find unlinked projects',
+    'Match folders',
+    'data-uso-match="1"',
+    'data-uso-sessione=',
+    'Open local logs',
+    'Clear imports',
+    'data-uso-setting="usageInputUsdPerM"',
+    'data-uso-setting="usageOutputUsdPerM"',
+    'data-uso-setting="usageTrendGranularity"',
+    'data-uso-setting="usageFleetVisible"',
+    'Fleet &amp; delegations',
+    'Last 7 days',
+    '8 weeks of activity',
+    'best-effort',
+    'cache 15 s'
+  ]) {
+    assert.ok(overview.includes(piece), `missing ${piece}`)
+  }
+  // Masking: the synthetic secret and home folder name never reach the HTML.
+  assert.ok(!overview.includes('sk-ant-api03-abcdefghijklmnop'))
+  assert.ok(!overview.includes(FAKE_PASS_VALUE))
+  assert.ok(!overview.includes('/Users/alice'))
+  // The heatmap day button carries a clickable date.
+  const day = /data-uso-giorno="([0-9-]+)"/.exec(overview)?.[1]
+  assert.ok(day, 'heatmap has a clickable day')
+  const filtered = V.uso(q, NOW, { ...baseState, filtro: { ...baseState.filtro, day } })
+  assert.ok(filtered.includes('data-uso-pulisci-giorno') && filtered.includes('Filtered to'))
+
+  // Selected session detail: explicit read buttons, breakdown, trend/browser/DNA, quick summary and masking.
+  const detail = V.uso(q, NOW, { ...baseState, selected: `local::${USO_UUID}` })
+  for (const piece of [
+    'data-uso-indietro="1"',
+    'Read this session',
+    'Open local logs',
+    'Quick summary (/context)',
+    'Usage &amp; context breakdown',
+    'Current context window',
+    'Trend &amp; browser',
+    'data-uso-trend-gran="step"',
+    'data-uso-trend-gran="turn"',
+    'data-uso-trend-mode="change"',
+    'data-uso-view="dna"',
+    'data-uso-point',
+    'data-uso-compare',
+    'data-uso-cumulative="1"',
+    'data-uso-cat="tools"',
+    'data-uso-step=',
+    'Tool calls',
+    'File activity',
+    'Command execution',
+    'Context changes &amp; events',
+    'Paired tool time',
+    '3,000 characters'
+  ]) {
+    assert.ok(detail.includes(piece), `missing ${piece}`)
+  }
+  assert.ok(detail.includes('$0.0060'), 'estimated cost from configured rates')
+  assert.ok(!detail.includes('sk-ant-api03-abcdefghijklmnop') && !detail.includes('/Users/alice'))
+  const dna = V.uso(q, NOW, { ...baseState, selected: `local::${USO_UUID}`, trend: { ...baseState.trend, view: 'dna' } })
+  assert.ok(dna.includes('data-uso-step=') && dna.includes('uso-dna'))
+  const compare = V.uso(q, NOW, { ...baseState, selected: `local::${USO_UUID}`, trend: { ...baseState.trend, index: 0, compare: 1 } })
+  assert.ok(compare.includes('Compare with'))
+  const quick = V.uso(q, NOW, { ...baseState, selected: `local::${USO_UUID}`, quick: true })
+  assert.ok(quick.includes('Context summary (/context)') && quick.includes('Quick summary'))
+
+  // Host-only session: no local detail is invented; explicit read prompt is shown.
+  const hostOnly = V.uso(q, NOW, { ...baseState, importi: [], letto: null, selected: 'local::bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' })
+  assert.ok(hostOnly.includes('Read this session') && hostOnly.includes('Host summary') && hostOnly.includes('Local logs are only available for sessions on this computer.') === false)
+  assert.ok(hostOnly.includes('Host summary title') === false)
+
+  // Tab count comes from the usage snapshot.
+  const tabs = Object.fromEntries(V.schede(q, { revisione, rows, filtro: { host: '__all__', workspace: '__all__' }, uso: usageSnapshot() }).map((x: any[]) => [x[0], x[2]]))
+  assert.equal(tabs.uso, 2)
+})
+
+test('Usage manual import limits: 12 files, 32 MiB each, 60,000 events, masked 3,000 char excerpts', () => {
+  const files = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `f${i}.jsonl`, size: 10, text: JSON.stringify({ session_id: `s${i}`, type: 'message', timestamp: new Date(NOW).toISOString(), role: 'user', text: 'hello' }) }))
+  assert.equal(V.parseUsageImportFiles(files(13)).ok, false)
+  assert.match(V.parseUsageImportFiles(files(13)).errors.join(' '), /Too many files/)
+  const big = V.parseUsageImportFiles([{ name: 'big.json', size: 33 * 1024 * 1024, text: '' }])
+  assert.equal(big.ok, false)
+  assert.match(big.errors.join(' '), /larger than 32 MiB/)
+  const many = Array.from({ length: 60001 }, () => '{}').join('\n')
+  const tooMany = V.parseUsageImportFiles([{ name: 'many.jsonl', size: many.length, text: many }])
+  assert.equal(tooMany.ok, false)
+  assert.match(tooMany.errors.join(' '), /Too many events/)
+  // Excerpt cap + masking in the browser-side parser.
+  const huge = JSON.stringify({ session_id: 's1', type: 'message', timestamp: new Date(NOW).toISOString(), role: 'user', text: `sk-ant-api03-abcdefghijklmnop /Users/alice ${'z'.repeat(10000)}` })
+  const parsed = V.parseUsageImportFiles([{ name: 'huge.jsonl', size: huge.length, text: huge }])
+  assert.equal(parsed.ok, true)
+  const excerpt = parsed.sessions[0].steps[0].excerpt
+  assert.equal(excerpt.length, 3000)
+  assert.ok(!excerpt.includes('sk-ant-api03-abcdefghijklmnop') && !excerpt.includes('/Users/alice'))
+  assert.ok(excerpt.includes('[redacted]') && excerpt.includes('/Users/[user]'))
+})

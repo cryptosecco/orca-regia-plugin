@@ -10,6 +10,8 @@ import type {
   ScanResult,
   ScanSummary,
 } from './osa'
+import type { ImpostazioniUso } from './opzioni'
+import type { FolderMatch, ParsedSession, UsageSession } from './uso'
 
 export type AgenteScheda = {
   tipo: string
@@ -98,6 +100,12 @@ export type Domanda = {
   chiede: string
   /** Tutte le domande, ognuna con le sue opzioni: al massimo 5, con al massimo 8 opzioni ciascuna, come in Orca. */
   domande: Quesito[]
+  /**
+   * Le domande di questo item a cui la persona ha già risposto con un clic nella coda, per indice della domanda
+   * (0-based, lo stesso di `domande`). La scelta è già partita verso il bot, ma Orca può ancora dire `needs_you`
+   * finché il bot non la registra sull'item: il pannello nasconde quel gruppo di opzioni e tiene una riga leggera.
+   */
+  risposte?: Record<number, { opzioni: number[]; quando: number; etichetta: string }>
 }
 
 export type Bot = {
@@ -339,6 +347,12 @@ export type Coda = {
   inCorso: number
   /** Le corsie che hanno almeno un item, nell'ordine voluto. Vuoto: gli item senza progetto, in fondo. */
   progetti: string[]
+  /**
+   * Le scelte già mandate dal pannello per item che Orca riporta ancora come `needs_you` (il bot non ha ancora
+   * registrato la risposta). Servono solo a mostrare una riga leggera «choice sent» nella coda: non contano né
+   * come aspettano né in «Decidi adesso».
+   */
+  scelteRecenti?: { uid: string; numero: number; titolo: string; etichetta: string; quando: number; bot: string; q: number; evento: string; server?: string }[]
 }
 
 export type Fonti = {
@@ -563,6 +577,60 @@ export type RevisioneRunsSelezione = {
   history?: boolean
 }
 
+// ---------- Usage / Context Insights ----------
+
+export interface UsoHistoryInfo {
+  available: boolean
+  truncated: boolean
+  rawCount: number
+  scannedWorkspaces: number
+  error: string | null
+  updatedAt: number | null
+}
+
+export interface UsoWorkspaceOption {
+  id: string
+  name: string
+  path?: string
+  hostId?: string
+}
+
+export interface UsoQuadro {
+  quando: number
+  sessions: UsageSession[]
+  workspaces: UsoWorkspaceOption[]
+  history: UsoHistoryInfo
+  settings: ImpostazioniUso
+  warnings: string[]
+  refreshing: boolean
+}
+
+export interface UsoSessionRequest {
+  sessionId: string
+  agent?: string
+  createdAt?: number | null
+  updatedAt?: number | null
+  hostId?: string
+}
+
+export interface UsoSessionResponse {
+  ok: boolean
+  session?: ParsedSession
+  source?: 'codex' | 'claude'
+  fileLabel?: string
+  error?: string
+}
+
+export interface UsoMatchRequest {
+  sessions: { sessionId: string; agent?: string; createdAt?: number | null; updatedAt?: number | null }[]
+}
+
+export interface UsoMatchResponse {
+  matches: Record<string, FolderMatch>
+  checked: number
+  warnings: string[]
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** L'ultimo quadro; il primo giro parte se non ce n'è ancora uno. */
@@ -591,11 +659,19 @@ declare module 'orca' {
     'regia.runs.pulisci': { input: Record<string, never> | undefined; output: EsitoRunsPulizia }
     'regia.runs.scansione': { input: { motivo?: 'manual' | 'scheduled' | 'event' | 'startup'; forza?: boolean } | undefined; output: EsitoScansione }
     'regia.runs.doctor': { input: { forza?: boolean } | undefined; output: EsitoDoctor }
+    /** Usage / Context Insights: riepiloghi del host (history:read) con cache breve; il refresh forza la lettura. */
+    'regia.uso': { input: { forza?: boolean } | undefined; output: UsoQuadro }
+    /** Lettura locale esplicita di una sessione Codex/Claude (solo dopo un clic «Read this session»). */
+    'regia.uso.sessione': { input: UsoSessionRequest; output: UsoSessionResponse }
+    /** Match temporaneo delle sessioni Codex senza workspace con la cartella cwd nei log locali; non modifica Orca. */
+    'regia.uso.match': { input: UsoMatchRequest; output: UsoMatchResponse }
   }
   interface PluginPanelEvents {
     /** Il quadro è cambiato: il pannello lo richiede con regia.quadro. */
     'regia.cambiato': { quando: number }
     /** Revisione o Run sono cambiati (conferma, risposta, pulizia, scansione). */
     'regia.revisione.cambiato': { quando: number }
+    /** I riepiloghi Usage sono stati riletti in sottofondo. */
+    'regia.uso.cambiato': { quando: number }
   }
 }

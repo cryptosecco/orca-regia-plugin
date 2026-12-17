@@ -24,7 +24,8 @@ export const OPTIONAL_HOST_METHODS = [
   'terminal.focus',
   'commands.run',
   'agents.list',
-  'workspace.readContext'
+  'workspace.readContext',
+  'agent.listSessions'
 ]
 
 export const DOCTOR_HOST_METHODS = [...REQUIRED_HOST_METHODS, ...OPTIONAL_HOST_METHODS]

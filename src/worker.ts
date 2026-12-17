@@ -15,6 +15,8 @@ import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, co
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
 import { creaRevisioneWorker } from './revisioneWorker'
+import { applyScelteLocali, sceltaGia } from './scelteLocali'
+import { creaUsoWorker } from './usoWorker'
 import type { Bersaglio, BotScelte, EsitoScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto } from './protocol'
 
 /** L'id della voce nella barra di stato e quello del comando, come nel manifest. */
@@ -152,6 +154,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       void aggiornaVoce(quadro).catch((e) => orca.log('barra di stato: ' + messaggio(e)))
     }
   })
+  // Usage / Context Insights: riepiloghi del host in cache breve; i dettagli locali si leggono solo su clic.
+  const uso = creaUsoWorker({ orca, dip })
   /** La voce della barra: coda di Regia + i conteggi di revisione e Run filtrati come il pannello. */
   async function aggiornaVoce(q: Quadro | null): Promise<void> {
     if (!q || !viva) return
@@ -318,10 +322,13 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
     const automazioni = cli.parte ? null : ((await EDIZIONE.automazioni?.(orca)) ?? null)
 
-    const nuovo = componi({ ...inPiu, adesso, cli, motore, motoreSpento: !percorsoStato, api: { workspaces, automazioni }, botInArrivo: imp.botAttesi, foto: [...foto, ...fotoServer], casa: dip.casa, opzioni: imp, fermo: !imp.animazioni, sandbox })
+    let nuovo = componi({ ...inPiu, adesso, cli, motore, motoreSpento: !percorsoStato, api: { workspaces, automazioni }, botInArrivo: imp.botAttesi, foto: [...foto, ...fotoServer], casa: dip.casa, opzioni: imp, fermo: !imp.animazioni, sandbox })
     if (!EDIZIONE.scelteAllaCoda) nuovo.invioScelte = destinoScelte(nuovo.bot, await caricaBotScelte())
     if (server) nuovo.serverScelto = server
     nuovo.scelte = await scelteDel(nuovo, conCli && !cli.errore && !cli.parte?.parziale && codaLetta(nuovo, imp), adesso)
+    // Le scelte già partite (anche prima di un riavvio) escono subito dalla coda, dalle attese e dai conteggi.
+    // Overview, Office e Flows restano quelli veri di Orca perché `bot[].item` e `progetti` non si toccano.
+    nuovo = applyScelteLocali(nuovo, nuovo.scelte)
     quadro = nuovo
     if (!viva) return nuovo
 
@@ -599,7 +606,15 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (!scelto) return { stato: 'spento' }
     const voce = q.coda.voci.find((v) => v.uid === r.item)
     const quesito = voce?.domanda?.evento === r.evento ? voce.domanda.domande[r.q] : undefined
-    if (!voce || voce.stato !== 'needs_you' || !quesito?.opzioni[r.o]) return { stato: 'cambiata', motivo: 'This question is no longer open here: nothing was sent.' }
+    if (!voce || voce.stato !== 'needs_you' || !quesito?.opzioni[r.o]) {
+      // La scelta può essere già partita e la voce può essere già uscita dalla coda locale (il bot non ha ancora
+      // aggiornato Orca): un secondo clic non rimanda niente e dice che è già stata inviata. Vale solo se la voce
+      // è ancora nel quadro di Orca, non se il suo server è spento o muto e non la si sta leggendo.
+      const ancoraNelQuadro = (q.coda.scelteRecenti ?? []).some((s) => s.uid === r.item && s.evento === r.evento && s.q === r.q)
+      const gia = ancoraNelQuadro ? sceltaGia(await caricaInviate(), r.item, r.evento, r.q) ?? sceltaGia(await condivise(), r.item, r.evento, r.q) : null
+      if (gia) return { stato: 'inviata', o: gia.o, quando: gia.quando, gia: true }
+      return { stato: 'cambiata', motivo: 'This question is no longer open here: nothing was sent.' }
+    }
     const chiave = chiaveScelta(voce.uid, r.evento, r.q, quesito.multi ? r.o : undefined)
     const gia = (await caricaInviate())[chiave] ?? (await condivise())[chiave]
     if (gia) return { stato: 'inviata', o: gia.o, quando: gia.quando, gia: true }
@@ -680,7 +695,13 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       await salvaInviate(inviate)
     } else daSalvare = { ...daSalvare, [chiave]: fatta }
     orca.log(`choice sent to ${destino.nome}: item ${voce.numero}, question ${qi + 1}, option ${oi + 1}`)
-    if (quadro) quadro.scelte = { ...(quadro.scelte ?? {}), [chiave]: fatta }
+    if (quadro) {
+      const scelte = { ...(quadro.scelte ?? {}), [chiave]: fatta }
+      // Subito: la voce esce dalla coda locale e dai conteggi senza aspettare il giro successivo o il bot.
+      quadro = applyScelteLocali({ ...quadro, scelte }, scelte)
+      orca.panels.post('regia.cambiato', { quando: quadro.quando })
+      void aggiornaVoce(quadro).catch((e) => orca.log('barra di stato: ' + messaggio(e)))
+    }
     // Il bot aggiornerà l'item: la coda si rilegge presto, e la carta esce quando l'ha fatto.
     chiedi(true)
     return { stato: 'inviata', o: oi, quando }
@@ -908,6 +929,12 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   orca.panels.handle('regia.runs.pulisci', () => revisione.pulisci())
   orca.panels.handle('regia.runs.scansione', (chiesta) => revisione.scansione(chiesta ?? undefined))
   orca.panels.handle('regia.runs.doctor', (chiesta) => revisione.doctor(chiesta?.forza === true))
+  orca.panels.handle('regia.uso', (chiesta) => {
+    visto()
+    return uso.quadro(chiesta ?? undefined)
+  })
+  orca.panels.handle('regia.uso.sessione', (chiesta) => uso.sessione(chiesta))
+  orca.panels.handle('regia.uso.match', (chiesta) => uso.match(chiesta))
 
   // Il comando della palette e il clic sulla voce di stato: fanno comparire la barra destra, dove
   // sta il pannello. Un plugin non può aprire direttamente il proprio pannello.
@@ -921,11 +948,15 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   })
 
   for (const evento of ['agent.status.changed', 'workspace.changed', 'workspace.created', 'workspace.removed'] as const) {
-    orca.events.on(evento, () => daEvento())
+    orca.events.on(evento, () => {
+      daEvento()
+      uso.evento()
+    })
   }
   orca.settings.onDidChange?.(() => {
     chiedi(true)
     void revisione.aggiornaTimer().catch((e) => orca.log('revisione timer: ' + messaggio(e)))
+    uso.evento()
   })
   void revisione.aggiornaTimer().catch((e) => orca.log('revisione timer: ' + messaggio(e)))
 
@@ -933,6 +964,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     viva = false
     timer?.annulla()
     revisione.ferma()
+    uso.ferma()
     for (const occhio of occhi.values()) occhio.chiudi()
     occhi.clear()
     cambi.clear()

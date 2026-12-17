@@ -193,3 +193,75 @@ export function intervalloScansioneMs(intervallo: IntervalloScansione): number {
       return 0
   }
 }
+
+// ---------- Usage / Context Insights ----------
+
+export type FasciaUso = 'today' | '7d' | '30d'
+export const FASCE_USO: readonly FasciaUso[] = ['today', '7d', '30d']
+export type GranularitaTrend = 'step' | 'turn'
+export type ModalitaTrend = 'total' | 'change'
+export type OrdineStrumenti = 'time' | 'name' | 'count'
+export type OrdineFile = 'recent' | 'name' | 'count'
+
+export type ImpostazioniUso = {
+  /** La fascia mostrata all'apertura: oggi, ultimi 7 giorni o ultimi 30 giorni. */
+  fasciaPredefinita: FasciaUso
+  /** USD per milione di token di input. 0: tariffa non impostata, il costo resta sconosciuto. */
+  tariffaInput: number
+  /** USD per milione di token di output. 0: tariffa non impostata, il costo resta sconosciuto. */
+  tariffaOutput: number
+  /** Granularità predefinita del Trend: passi (step) o turni (turn). */
+  granularitaTrend: GranularitaTrend
+  /** Modalità predefinita del Trend: Total (cumulativo) o Delta (per passo/turno). */
+  modalitaTrend: ModalitaTrend
+  /** Mostra la sezione Fleet (agenti vivi e deleghe registrate) nella vista Usage. */
+  fleetVisibile: boolean
+  /** Ordine degli strumenti nel dettaglio: per tempo, per nome o per numero di chiamate. */
+  ordineStrumenti: OrdineStrumenti
+  /** Ordine dei file toccati: per attività recente, per nome o per numero di tocchi. */
+  ordineFile: OrdineFile
+}
+
+export const USO_NEUTRE: ImpostazioniUso = {
+  fasciaPredefinita: '7d',
+  tariffaInput: 0,
+  tariffaOutput: 0,
+  granularitaTrend: 'step',
+  modalitaTrend: 'total',
+  fleetVisibile: true,
+  ordineStrumenti: 'time',
+  ordineFile: 'recent'
+}
+
+/** Le chiavi del manifest che riguardano Usage. */
+export const CHIAVI_USO = [
+  'usageDefaultRange',
+  'usageInputUsdPerM',
+  'usageOutputUsdPerM',
+  'usageTrendGranularity',
+  'usageTrendMode',
+  'usageFleetVisible',
+  'usageToolOrder',
+  'usageFileOrder'
+] as const
+
+const numeroNonNegativo = (v: unknown, predefinito: number): number => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+  return Number.isFinite(n) && n >= 0 ? Math.min(100_000, Math.round(n * 1_000_000) / 1_000_000) : predefinito
+}
+
+export function impostazioniUsoDa(s: Record<string, unknown> | null | undefined): ImpostazioniUso {
+  const g = s ?? {}
+  const enumDi = <T extends string>(v: unknown, valori: readonly T[], predefinito: T): T => (typeof v === 'string' && (valori as readonly string[]).includes(v) ? (v as T) : predefinito)
+  const booleano = (v: unknown, predefinito: boolean): boolean => (typeof v === 'boolean' ? v : predefinito)
+  return {
+    fasciaPredefinita: enumDi(g.usageDefaultRange, FASCE_USO, USO_NEUTRE.fasciaPredefinita),
+    tariffaInput: numeroNonNegativo(g.usageInputUsdPerM, USO_NEUTRE.tariffaInput),
+    tariffaOutput: numeroNonNegativo(g.usageOutputUsdPerM, USO_NEUTRE.tariffaOutput),
+    granularitaTrend: enumDi(g.usageTrendGranularity, ['step', 'turn'] as const, USO_NEUTRE.granularitaTrend),
+    modalitaTrend: enumDi(g.usageTrendMode, ['total', 'change'] as const, USO_NEUTRE.modalitaTrend),
+    fleetVisibile: booleano(g.usageFleetVisible, USO_NEUTRE.fleetVisibile),
+    ordineStrumenti: enumDi(g.usageToolOrder, ['time', 'name', 'count'] as const, USO_NEUTRE.ordineStrumenti),
+    ordineFile: enumDi(g.usageFileOrder, ['recent', 'name', 'count'] as const, USO_NEUTRE.ordineFile)
+  }
+}
