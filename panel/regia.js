@@ -94,6 +94,8 @@ const mosse = { nati: new Map(), spenti: new Map(), usciti: [], entrati: new Map
 const DURA_MOSSA = 1400
 let timerMosse = 0
 const ultimo = { vista: '', fonti: '', schede: '', piede: '', tabellone: '', prova: '' }
+let sceltaChat = null
+let menuChat = null
 // I numeri del tabellone all'ultimo disegno: quando uno cambia, per un attimo si accende.
 const contiPrima = new Map()
 let timerAvviso = 0
@@ -307,6 +309,7 @@ function disegna() {
   if (prova) copiaProva = prova
   if ($('prova')) metti($('prova'), scelte.prova ? V.schedaProva(quadro, ora, { prova: scelte.prova, registro: registri.get(scelte.prova), copia: copiaProva }) : '', 'prova')
   if (scelte.prova && (!prova || prova.stato === 'finita')) void chiediRegistro(scelte.prova)
+  aggiornaSceltaChat()
 }
 
 // ---------- la sandbox: il registro di una prova, e il lampo a ogni tentativo bloccato ----------
@@ -477,10 +480,10 @@ function vai(dove) {
   return true
 }
 
-async function apriInOrca(d) {
+async function apriBersaglio(bersaglio, ripiego = '') {
   let esito
   try {
-    esito = await api.plugin.request('regia.apri', JSON.parse(d.apri))
+    esito = await api.plugin.request('regia.apri', bersaglio)
   } catch {
     esito = { aperto: false }
   }
@@ -489,8 +492,19 @@ async function apriInOrca(d) {
     return
   }
   // Orca non lo trova: se l'elemento ha un ripiego (la scheda del bot qui nel pannello) si va lì.
-  if (d.ripiego && vai(d.ripiego)) avviso(T.pannello.openChatFallback)
+  if (ripiego && vai(ripiego)) avviso(T.pannello.openChatFallback)
   else avviso(esito.motivo || T.pannello.cannotOpen)
+}
+
+async function apriInOrca(d) {
+  let bersaglio
+  try {
+    bersaglio = JSON.parse(d.apri)
+  } catch {
+    avviso(T.pannello.cannotOpen)
+    return
+  }
+  await apriBersaglio(bersaglio, d.ripiego || '')
 }
 
 // ---------- Revisione e Run / 工单 ----------
@@ -805,7 +819,7 @@ const ATTESA_SCELTA_MS = 45_000
  * Niente parte: si segna la scelta, si prova a copiare la risposta pronta (V.testoRisposta) e si apre la
  * chat del bot che ha l'item, dove la si incolla o la si scrive.
  */
-async function copiaEApri(d, voce, q, o, chiave) {
+async function copiaEApri(d, voce, q, o, chiave, el = null) {
   // Prima si segna la scelta, così si vede subito; la copia può non riuscire, o non rispondere mai (un
   // pannello senza gli appunti): le si dà al massimo un attimo.
   scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'aperta', copiata: false } }
@@ -821,6 +835,7 @@ async function copiaEApri(d, voce, q, o, chiave) {
     scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'aperta', copiata } }
     disegna()
   }
+  if (d.chatScelta && apriSceltaChat(el, d.ripiego || '')) return
   if (d.apri) await apriInOrca(d)
   else if (d.vai) vai(d.vai)
 }
@@ -831,7 +846,7 @@ async function copiaEApri(d, voce, q, o, chiave) {
  * manda il messaggio. Mentre parte, e dopo, i tasti di quella domanda sono spenti; se non parte si dice
  * perché e si può riprovare. Senza un bot non parte niente: copia e apre la chat.
  */
-async function scegli(d) {
+async function scegli(d, el = null) {
   const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
   const q = Number(d.q), o = Number(d.o)
   const quesito = voce && voce.domanda?.evento === d.evento ? voce.domanda.domande?.[q] : undefined
@@ -842,7 +857,7 @@ async function scegli(d) {
     return
   }
   const chiave = V.chiaveScelta(voce.uid, voce.domanda.evento, q, quesito.multi ? o : undefined)
-  if (!V.botScelte(quadro)) return copiaEApri(d, voce, q, o, chiave)
+  if (!V.botScelte(quadro)) return copiaEApri(d, voce, q, o, chiave, el)
   const prima = V.esitiDi(quadro, scelte.esiti)[chiave]
   // Un secondo clic (o un doppio clic) mentre parte, o dopo che è partita, non fa niente.
   if (prima && (prima.stato === 'invio' || prima.stato === 'inviata')) return
@@ -858,7 +873,7 @@ async function scegli(d) {
   if (esito?.stato === 'spento') {
     const { [chiave]: _, ...resto } = scelte.esiti
     scelte.esiti = resto
-    return copiaEApri(d, voce, q, o, chiave)
+    return copiaEApri(d, voce, q, o, chiave, el)
   }
   const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
   scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
@@ -992,6 +1007,9 @@ async function eseguiUnbound(azione) {
 }
 
 document.addEventListener('click', async (evento) => {
+  const dentroMenuChat = evento.target instanceof Element ? evento.target.closest('.chat-scelta') : null
+  const triggerChat = evento.target instanceof Element ? evento.target.closest('[data-chat-scelta]') : null
+  if (sceltaChat && !dentroMenuChat && (!triggerChat || triggerChat !== sceltaChat.trigger)) chiudiSceltaChat()
   // Il lucchetto, la stanza Sandbox, «N in sandbox» e «N blocked» aprono la scheda di quella prova; un altro
   // clic sullo stesso, o la ✕, la chiude. Viene prima di tutto: un lucchetto può stare dentro un altro tasto.
   const sbx = evento.target instanceof Element ? evento.target.closest('[data-prova]') : null
@@ -1009,7 +1027,7 @@ document.addEventListener('click', async (evento) => {
     if (scelte.prova) $('scheda-prova')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
     return
   }
-  const el = evento.target instanceof Element ? evento.target.closest('button, [data-apri], [data-vai], [data-vista], [data-scegli]') : null
+  const el = evento.target instanceof Element ? evento.target.closest('button, [data-apri], [data-vai], [data-vista], [data-scegli], [data-chat-scelta]') : null
   // Un clic fuori dal tabellone richiude il suo elenco; uno dentro (una riga, «show in Office») pure, dopo aver fatto il suo.
   const fuori = !(evento.target instanceof Element && evento.target.closest('#tabellone'))
   if ((tab.fisso || tab.sopra) && (fuori || (el && !('tab' in el.dataset)))) {
@@ -1019,7 +1037,14 @@ document.addEventListener('click', async (evento) => {
   if (!el) return
   const d = el.dataset
   nascondiFumetto()
-  if ('spawnedPulisci' in d) {
+  if ('chatTab' in d) {
+    const bot = sceltaChat ? botDiScelta(sceltaChat.botId) : null
+    const tab = bot?.chatTabs?.find((t) => t.id === d.chatTab)
+    const ripiego = sceltaChat?.ripiego || (bot ? 'bot:' + bot.nome : '')
+    chiudiSceltaChat()
+    if (bot && tab) await apriBersaglio(V.bersaglioChat(bot, tab.id), ripiego)
+    return
+  } else if ('spawnedPulisci' in d) {
     apriSpawnedConferma(d)
   } else if ('spawnedConferma' in d) {
     await eseguiSpawned()
@@ -1038,7 +1063,7 @@ document.addEventListener('click', async (evento) => {
     rev.unboundConfirm = null
     disegna()
   } else if ('scelta' in d) {
-    await scegli(d)
+    await scegli(d, el)
   } else if ('tab' in d) {
     // Un numero del tabellone: il clic (o il tocco) apre e fissa l'elenco dei suoi agenti, un altro lo chiude.
     tab.fisso = tab.fisso === d.tab ? '' : d.tab
@@ -1277,6 +1302,15 @@ document.addEventListener('click', async (evento) => {
       uso.feedback = T.uso.noSessionForFleet(d.usoFleetName || sid)
       disegna()
     }
+  } else if ('chatScelta' in d) {
+    if (!apriSceltaChat(el)) {
+      if (d.apri) {
+        disegna()
+        await apriInOrca(d)
+      } else if (d.vai) {
+        vai(d.vai)
+      }
+    }
   } else if (d.vai) {
     vai(d.vai)
   } else if ('scegli' in d) {
@@ -1474,9 +1508,36 @@ document.addEventListener('keydown', (evento) => {
     return
   }
   if (evento.key === 'Escape') {
+    if (sceltaChat) {
+      evento.preventDefault()
+      chiudiSceltaChat({ focusTrigger: true })
+      return nascondiFumetto()
+    }
     if (tab.fisso || tab.sopra) { chiudiTab(); disegna() }
     else if (scelte.prova) { scelte.prova = ''; disegna() }
     return nascondiFumetto()
+  }
+  if (sceltaChat && menuChat?.contains(document.activeElement)) {
+    const voci = [...menuChat.querySelectorAll('[role="menuitem"]')]
+    if (voci.length && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(evento.key)) {
+      evento.preventDefault()
+      const i = voci.indexOf(document.activeElement)
+      const prossimo = evento.key === 'Home'
+        ? 0
+        : evento.key === 'End'
+          ? voci.length - 1
+          : (Math.max(i, 0) + (evento.key === 'ArrowDown' ? 1 : -1) + voci.length) % voci.length
+      voci[prossimo].focus({ preventScroll: true })
+      return
+    }
+  }
+  if (!sceltaChat && (evento.key === 'ArrowDown' || evento.key === 'ArrowUp') && evento.target instanceof Element) {
+    const trigger = evento.target.closest('[data-chat-scelta]')
+    if (trigger) {
+      evento.preventDefault()
+      apriSceltaChat(trigger)
+      return
+    }
   }
   if (evento.key !== 'Enter' && evento.key !== ' ') return
   const el = evento.target instanceof Element && evento.target.matches('[role="button"]:not(button)') ? evento.target : null
@@ -1532,7 +1593,143 @@ document.addEventListener('focusin', (evento) => {
   mettiFumetto(r.left + r.width / 2 - fumetto.offsetWidth / 2 - 12, r.bottom - 8, r.top)
 })
 document.addEventListener('focusout', nascondiFumetto)
-addEventListener('scroll', nascondiFumetto, { passive: true })
+addEventListener('scroll', () => {
+  chiudiSceltaChat()
+  nascondiFumetto()
+}, { passive: true })
+addEventListener('resize', () => chiudiSceltaChat())
+
+// ---------- la scelta della scheda chat di un bot ----------
+menuChat = document.createElement('div')
+menuChat.className = 'chat-scelta'
+menuChat.setAttribute('role', 'menu')
+menuChat.hidden = true
+document.body.append(menuChat)
+
+function botDiScelta(id) {
+  return (quadro?.bot ?? []).find((b) => String(b.id) === id) || null
+}
+
+function triggerChatPer(id, preferito = null, chiave = '') {
+  if (preferito instanceof Element && preferito.isConnected && preferito.dataset.chatScelta === id) return preferito
+  const tutti = [...document.querySelectorAll('[data-chat-scelta]')].filter((el) => el.dataset.chatScelta === id)
+  return (chiave && tutti.find((el) => el.dataset.k === chiave)) || (preferito instanceof Element && preferito.isConnected ? preferito : null) || tutti[0] || null
+}
+
+function riempiSceltaChat(bot) {
+  const tabs = Array.isArray(bot.chatTabs) ? bot.chatTabs : []
+  const firma = `${bot.id}\n` + tabs.map((t) => [t.id, t.titolo, t.home ? '1' : '0', t.stato || ''].join('\t')).join('\n')
+  if (menuChat.dataset.firma === firma) return false
+  menuChat.dataset.firma = firma
+  menuChat.setAttribute('aria-label', T.chatTabs.choose(bot.nome))
+  menuChat.replaceChildren(...tabs.map((tab) => {
+    const voce = document.createElement('button')
+    voce.type = 'button'
+    voce.className = 'chat-voce'
+    voce.setAttribute('role', 'menuitem')
+    voce.dataset.chatTab = tab.id
+    voce.dataset.k = `chat-tab:${bot.id}:${tab.id}`
+    const stato = tab.stato ? V.dici(tab.stato) : ''
+    const nome = tab.home ? T.chatTabs.home : (tab.titolo || T.chatTabs.untitled)
+    const etichetta = T.chatTabs.tab(nome, stato)
+    voce.setAttribute('aria-label', etichetta)
+    voce.title = etichetta
+    if (tab.stato) {
+      const pallino = document.createElement('span')
+      pallino.className = 'pallino c-' + V.chiave(tab.stato)
+      pallino.setAttribute('aria-hidden', 'true')
+      voce.append(pallino)
+    }
+    const testo = document.createElement('span')
+    testo.className = 'chat-nome taglia'
+    testo.textContent = nome
+    voce.append(testo)
+    return voce
+  }))
+  return true
+}
+
+function posizionaSceltaChat(trigger) {
+  if (!trigger || !trigger.isConnected) return
+  const r = trigger.getBoundingClientRect()
+  const l = menuChat.offsetWidth
+  const a = menuChat.offsetHeight
+  const sinistra = Math.max(4, Math.min(r.left, innerWidth - l - 4))
+  const sotto = r.bottom + 6 + a <= innerHeight - 4
+  const sopra = r.top - 6 - a >= 4
+  const alto = sotto || !sopra ? Math.max(4, Math.min(r.bottom + 6, innerHeight - a - 4)) : r.top - a - 6
+  menuChat.style.left = sinistra + 'px'
+  menuChat.style.top = alto + 'px'
+}
+
+function apriSceltaChat(trigger, ripiegoForzato = '') {
+  if (!(trigger instanceof Element) || !menuChat) return false
+  const id = trigger.dataset.chatScelta || ''
+  if (!id) return false
+  const trovato = triggerChatPer(id, trigger, trigger.dataset.k || '')
+  if (!trovato) return false
+  if (sceltaChat && !menuChat.hidden && sceltaChat.trigger === trovato) {
+    chiudiSceltaChat({ focusTrigger: true })
+    return true
+  }
+  const bot = botDiScelta(id)
+  if (!bot || !V.haSceltaChat(bot)) return false
+  if (sceltaChat) chiudiSceltaChat()
+  sceltaChat = { botId: id, trigger: trovato, ripiego: ripiegoForzato || trovato.dataset.ripiego || '', vista }
+  trovato.setAttribute('aria-expanded', 'true')
+  menuChat.dataset.firma = ''
+  riempiSceltaChat(bot)
+  menuChat.hidden = false
+  posizionaSceltaChat(trovato)
+  const voci = [...menuChat.querySelectorAll('[role="menuitem"]')]
+  if (voci.length) voci[0].focus({ preventScroll: true })
+  return true
+}
+
+function chiudiSceltaChat({ focusTrigger = false } = {}) {
+  if (!sceltaChat && (!menuChat || menuChat.hidden)) return
+  const trigger = sceltaChat?.trigger
+  if (trigger instanceof Element) trigger.setAttribute('aria-expanded', 'false')
+  if (menuChat) {
+    menuChat.hidden = true
+    menuChat.replaceChildren()
+    menuChat.dataset.firma = ''
+  }
+  sceltaChat = null
+  if (focusTrigger && trigger instanceof Element && trigger.isConnected) trigger.focus({ preventScroll: true })
+}
+
+function aggiornaSceltaChat() {
+  if (!sceltaChat || !menuChat) return
+  const bot = botDiScelta(sceltaChat.botId)
+  const dentro = menuChat.contains(document.activeElement)
+  if (!bot || !V.haSceltaChat(bot) || sceltaChat.vista !== vista) {
+    chiudiSceltaChat({ focusTrigger: dentro && sceltaChat.vista === vista })
+    return
+  }
+  const trovato = triggerChatPer(sceltaChat.botId, null, sceltaChat.trigger?.dataset?.k || '')
+  if (!trovato) {
+    chiudiSceltaChat({ focusTrigger: dentro })
+    return
+  }
+  sceltaChat.trigger = trovato
+  trovato.setAttribute('aria-expanded', 'true')
+  const attivo = dentro ? document.activeElement?.dataset?.chatTab || '' : ''
+  const cambiato = riempiSceltaChat(bot)
+  posizionaSceltaChat(trovato)
+  if (cambiato && dentro) {
+    const voci = [...menuChat.querySelectorAll('[role="menuitem"]')]
+    const scelta = (attivo && voci.find((v) => v.dataset.chatTab === attivo)) || voci[0]
+    scelta?.focus({ preventScroll: true })
+  }
+}
+
+document.addEventListener('focusin', (evento) => {
+  if (!sceltaChat) return
+  const t = evento.target
+  if (t instanceof Node && (menuChat.contains(t) || (t instanceof Element && t.closest('[data-chat-scelta]') === sceltaChat.trigger))) return
+  chiudiSceltaChat()
+})
 
 // A pagina nascosta (un'altra scheda, la finestra ridotta a icona, lo schermo spento) non si legge e non si
 // disegna: un avviso di dati nuovi resta segnato, e al ritorno si richiede il quadro una volta.

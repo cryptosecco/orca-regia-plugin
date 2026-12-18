@@ -336,6 +336,48 @@ test('a silent paired server degrades per host: local Review/Runs still load and
   assert.ok(q.rows.some((r: any) => r.title === 'Rotate key' && r.host === 'local'))
 })
 
+test('regia.apri with a chat opens that exact tab through the explicit write command and never opens the workspace', async () => {
+  const fx = fixture()
+  const { worker, host, scritture } = await monta(fx)
+  await worker.request('regia.aggiorna')
+
+  const esito = await worker.request('regia.apri', { percorso: null, terminale: null, bot: BOTS.atlas.id, chat: CHAT_ID })
+  assert.deepEqual(esito, { aperto: true, come: 'scheda' })
+  assert.deepEqual(scritture, [['bot', 'chats', 'open', `--chat=${CHAT_ID}`, '--bot=Atlas', '--focus', '--json']])
+  assert.equal(host.callsOf('workspace.open').length, 0)
+  assert.equal(host.callsOf('terminal.focus').length, 0)
+
+  const cattivo = await worker.request('regia.apri', { percorso: null, terminale: null, bot: BOTS.atlas.id, chat: '--oops' })
+  assert.equal(cattivo.aperto, false)
+  assert.match(String(cattivo.motivo), /invalid bot chat id/)
+  assert.equal(scritture.length, 1)
+
+  const ignoto = await worker.request('regia.apri', { percorso: null, terminale: null, bot: 'a0000000-0000-4000-8000-0000000000ff', chat: CHAT_ID })
+  assert.equal(ignoto.aperto, false)
+  assert.equal(scritture.length, 1)
+})
+
+test('regia.apri with a chat on a paired server passes --environment and focuses that tab there', async () => {
+  const fx = fixture()
+  const { worker, host, scritture } = await monta(fx, {}, {}, (dip) => {
+    const base = dip.lancia
+    dip.lancia = async (e, a, s) => {
+      if (a[0] === 'bot' && a[1] === 'list' && !a.includes('--environment')) {
+        const res = JSON.parse(await base(e, a, s))
+        res.result.bots = res.result.bots.map((b: any) => (b.id === BOTS.atlas.id ? { ...b, server: { name: 'hub', on: 'hub' } } : b))
+        return JSON.stringify(res)
+      }
+      return base(e, a, s)
+    }
+  })
+  await worker.request('regia.aggiorna')
+
+  const esito = await worker.request('regia.apri', { percorso: null, terminale: null, server: 'hub', bot: BOTS.atlas.id, chat: CHAT_ID })
+  assert.deepEqual(esito, { aperto: true, come: 'scheda' })
+  assert.deepEqual(scritture, [['bot', 'chats', 'open', `--chat=${CHAT_ID}`, '--bot=Atlas', '--focus', '--environment', 'hub', '--json']])
+  assert.equal(host.callsOf('workspace.open').length, 0)
+})
+
 test('Usage worker handlers read history summaries, reject bad local reads and return empty matches safely', async () => {
   const fx = fixture()
   const { worker, host } = await monta(fx, { usageInputUsdPerM: 2, usageOutputUsdPerM: 10 })

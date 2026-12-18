@@ -793,6 +793,29 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     const casaBot = schede.find((s) => diQui(s) && s.progetto === 'Bots' && (s.bot === nome || s.nome === nome))
     const sessione = casaBot?.agenti[0]
     const chatHome = chat.find((c) => c?.home === true && c.id)
+    // Le schede chat aperte sono gli agenti elencati nella casa del bot, non tutte le chat storiche di `bot chats`.
+    const idxCasa = casaBot ? schede.indexOf(casaBot) : -1
+    const rigaCasa: Grezzo = idxCasa >= 0 ? grezza.schede?.[idxCasa] : undefined
+    const viste = new Set<string>()
+    const chatTabs = ((rigaCasa?.agents ?? []) as Grezzo[])
+      .filter((a) => a?.activity?.listed === true && !a.activity?.childOf && a.activity?.foldedChild !== true)
+      .map((a) => {
+        const diretto = String(a?.orcaSessionId ?? '').trim()
+        const indirizzo = typeof a?.address === 'string' ? a.address : ''
+        const id = diretto || (indirizzo.startsWith('orca_session_id:') ? indirizzo.slice('orca_session_id:'.length).trim() : '')
+        if (!id) return null
+        const riga = chat.find((c) => String(c?.id ?? '') === id)
+        const home = riga?.home === true || (chatHome ? String(chatHome.id) === id : false)
+        const titolo = home ? 'Home' : corto(String(riga?.title ?? a.activity?.title ?? a.conversationName ?? 'Chat'), 90, casa)
+        return { id, titolo, home, stato: statoAgente(a.activity?.status ?? a.state) }
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .filter((x) => {
+        if (viste.has(x.id)) return false
+        viste.add(x.id)
+        return true
+      })
+      .sort((a, b) => Number(b.home) - Number(a.home))
     return {
       id: String(b.id),
       nome,
@@ -807,6 +830,7 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
       // Vuota solo se la CLI lo dice (`null` in tutti e due i campi): una che non li dà non toglie niente.
       ...(chatHome ? { chatHome: { id: String(chatHome.id), vuota: chatHome.lastAsked === null && chatHome.lastSaid === null, ultima: ms(chatHome.lastActivityAt), ...(typeof dati.chatAlle === 'number' ? { letta: dati.chatAlle } : {}) } } : {}),
       ...(casaBot?.percorso ? { casaPercorso: casaBot.percorso } : {}),
+      ...(chatTabs.length ? { chatTabs } : {}),
       chat: chat.slice(0, 1).map((c) => ({
         ultimaAttivita: ms(c.lastActivityAt),
         ultimoDetto: primaRiga(c.lastSaid, 130, casa).replace(/\*\*/g, ''),

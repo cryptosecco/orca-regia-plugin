@@ -351,7 +351,7 @@ function aServer(comando: string, server?: string): string[] {
 export function argomentiDi(comando: NomeComando, bot?: string, server?: string): string[] {
   const modello: readonly string[] = COMANDI[comando]
   // Le scritture esplicite hanno i loro costruttori e i loro controlli: mai da un giro o da `argomentiDi`.
-  if (comando === 'chiudiTerminale' || comando === 'rilasciaOperaio' || comando === 'azzeraMessaggi') throw new Error(`${comando} needs its own explicit action builder`)
+  if (comando === 'chiudiTerminale' || comando === 'rilasciaOperaio' || comando === 'azzeraMessaggi' || comando === 'apriChatBot' || comando === 'riapriChatBot') throw new Error(`${comando} needs its own explicit action builder`)
   // `item1`, `scelta` e `sceltaChat` hanno i loro controlli: passano solo da `argomentiCon`; `sforzo` da `argomentiSforzo`.
   if (modello.includes('{item}') || modello.includes('{oggetto}')) throw new Error(`${comando} needs argomentiCon`)
   if (modello.includes('{consegna}')) throw new Error(comando === 'sforzo' ? `${comando} needs argomentiSforzo` : `${comando} needs its own argomenti builder`)
@@ -508,7 +508,7 @@ export function argomentiRispostaSessione(sessione: string, testo: string, serve
 
 /** Apre (o riapre) la chat di un Bot: clic esplicito, o prima di una risposta rapida. */
 export function argomentiApriChatBot(chat: string, nomeBot: string, opzioni: { focus?: boolean; riapri?: boolean; server?: string } = {}): string[] {
-  const modello = opzioni.riapri ? COMANDI.riapriChatBot : COMANDI.apriChatBot
+  const modello = opzioni.riapri || opzioni.focus === false ? COMANDI.riapriChatBot : COMANDI.apriChatBot
   const args = modello.map((a) => (a.includes('{chat}') ? a.replace('{chat}', chatValida(chat)) : a.includes('{botNome}') ? a.replace('{botNome}', nomeBotValido(nomeBot)) : a))
   return [...args, ...aServer('apriChatBot', opzioni.server), '--json']
 }

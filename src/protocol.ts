@@ -108,6 +108,14 @@ export type Domanda = {
   risposte?: Record<number, { opzioni: number[]; quando: number; etichetta: string }>
 }
 
+/** Una chat aperta come scheda nella casa del bot: solo le schede che Orca elenca davvero. */
+export type ChatTab = {
+  id: string
+  titolo: string
+  home: boolean
+  stato?: string
+}
+
 export type Bot = {
   id: string
   /** Il nome com'è in Orca, emoji compresa («👑 Atlas»). Può cambiare: chi è il bot lo dicono l'id e la casa. */
@@ -143,6 +151,8 @@ export type Bot = {
   chatHome?: { id: string; vuota: boolean; ultima: number | null; letta?: number }
   /** Il percorso della casa del bot, anche quando non ha ancora una sessione aperta. */
   casaPercorso?: string
+  /** Le schede chat aperte della casa del bot, Home per prima. Manca quando Orca non ne elenca nessuna. */
+  chatTabs?: ChatTab[]
   chat: { ultimaAttivita: number | null; ultimoDetto: string; ultimaRichiesta: string }[]
   item: {
     uid: string
@@ -273,8 +283,9 @@ export type Messaggio = {
 /**
  * Dove porta un clic: una cartella di lavoro e, se c'è, il terminale dell'agente. `server`: sta su quel server abbinato.
  * `bot`: l'id di un bot di quel server di cui qui non si sa la casa; la cerca il worker, tra le cartelle del server.
+ * `chat`: l'id di una precisa scheda chat di quel bot da aprire in Orca.
  */
-export type Bersaglio = { percorso: string | null; terminale: string | null; server?: string; bot?: string }
+export type Bersaglio = { percorso: string | null; terminale: string | null; server?: string; bot?: string; chat?: string }
 
 export type Attesa = {
   /** Stabile finché la stessa cosa aspetta: serve a non ripetere l'avviso. */

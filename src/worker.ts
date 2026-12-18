@@ -10,7 +10,7 @@
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { argomentiChiudiTerminale, argomentiDi, argomentiRilasciaOperaio, argomentiSemplice, CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_TERMINALE, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
+import { argomentiApriChatBot, argomentiChiudiTerminale, argomentiDi, argomentiRilasciaOperaio, argomentiSemplice, CASE_BOT, comandiARotazione, dipendenzeVere, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_TERMINALE, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
 import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, messaggioScelta, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type ParteCli } from './norma'
 import { RUNS_HIDDEN_KEY, chiaveMessaggioNascosto, normalizzaMessaggiNascosti } from './osa'
 import { LOCAL_HOST } from './revisione'
@@ -851,8 +851,27 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     // Un clic si serve anche se quel server non è tra quelli letti: costa un solo `worktree ps`, e solo adesso.
     const percorso = typeof b?.percorso === 'string' && b.percorso.length < 1024 ? (server ? b.percorso : espandi(b.percorso, dip.casa)) : null
     // Un bot di un server di cui qui non si sa la casa: la si cerca, per nome, tra le cartelle del suo server.
-    const idBot = server && typeof b?.bot === 'string' && ID_BOT.test(b.bot) ? b.bot : ''
-    const nomeBot = idBot ? String((memoria.grezza?.bots ?? []).find((x: any) => String(x?.id) === idBot && serverDi(x)?.via === server)?.name ?? '') : ''
+    const idBot = typeof b?.bot === 'string' && ID_BOT.test(b.bot) ? b.bot : ''
+    const nomeBot = idBot
+      ? String((memoria.grezza?.bots ?? []).find((x: any) => {
+          if (String(x?.id) !== idBot) return false
+          const s = serverDi(x)
+          return (s ? s.via : '') === server
+        })?.name ?? '')
+      : ''
+    // Una precisa scheda chat di un bot: si apre (e si porta in primo piano) con il comando esplicito della CLI.
+    if (b?.chat !== undefined) {
+      if (typeof b.chat !== 'string' || !b.chat.trim() || !nomeBot) return nonTrovato
+      try {
+        const args = argomentiApriChatBot(b.chat, nomeBot, { focus: true, ...(server ? { server } : {}) })
+        const exe = eseguibileBuono(dip, (await leggiImpostazioni()).orca, memoria)
+        const dati = JSON.parse(await dip.lancia(exe, args, 20_000))
+        if (!dati?.ok) return { aperto: false, motivo: String(dati?.error?.message ?? dati?.error?.code ?? 'Orca refused') }
+        return { aperto: true, come: 'scheda' }
+      } catch (e) {
+        return { aperto: false, motivo: messaggio(e) }
+      }
+    }
     if (terminale) {
       try {
         if ((await orca.host.call('terminal.focus', { terminalId: terminale })).focused) return { aperto: true, come: 'terminale' }

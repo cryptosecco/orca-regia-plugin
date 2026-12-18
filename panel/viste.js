@@ -88,9 +88,9 @@ export const plurale = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`
 export const comeSiLegge = (testo) => `<details class="nota"><summary>${T.howToRead}</summary><p>${testo}</p></details>`
 
 /** Il bersaglio di un clic: la cartella, il terminale e, se la cosa sta su un server abbinato, quel server. */
-const doveVa = (b) => ({ percorso: b.percorso || null, terminale: b.terminale || null, ...(b.server ? { server: b.server } : {}), ...(b.server && b.bot ? { bot: b.bot } : {}) })
+const doveVa = (b) => ({ percorso: b.percorso || null, terminale: b.terminale || null, ...(b.server ? { server: b.server } : {}), ...((b.server || b.chat) && b.bot ? { bot: b.bot } : {}), ...(b.chat ? { chat: b.chat } : {}) })
 /** C'è dove andare: una cartella, un terminale, o un bot di un server abbinato (la sua casa la trova il worker). */
-const siApre = (b) => Boolean(b && (b.percorso || b.terminale || (b.server && b.bot)))
+const siApre = (b) => Boolean(b && (b.percorso || b.terminale || ((b.server || b.chat) && b.bot)))
 /** Attributi di un elemento che, cliccato, porta Orca su una scheda o un terminale. */
 const apri = (bersaglio) =>
   siApre(bersaglio)
@@ -125,6 +125,14 @@ export const chatDi = (b) => {
 }
 /** Dove porta un clic su un agente: la chat del suo bot `b`. La casa di un bot senza una sessione aperta vale solo per un agente che non ha un terminale suo. */
 export const versoAgente = (a, b) => (b && (b.sessione || !a.terminale) && chatDi(b)) || { percorso: a.cartella, terminale: a.terminale, ...(a.server ? { server: a.server } : {}) }
+/** Le schede chat aperte di un bot, quando c'è davvero da scegliere. */
+export const haSceltaChat = (b) => Boolean(b && b.id && (Array.isArray(b.chat) ? chatDi(b) : b.chat || chatDi(b)) && Array.isArray(b.chatTabs) && b.chatTabs.length > 1)
+/** Il bersaglio per aprire una precisa scheda chat di un bot. */
+export const bersaglioChat = (b, chat) => ({ percorso: null, terminale: null, ...(b?.server?.via ? { server: b.server.via } : {}), ...(b?.id ? { bot: b.id } : {}), chat })
+/** L'attributo che apre il chooser delle schede chat sul bottone/azione che già apre la chat del bot. */
+export const azScegliChat = (b) => (haSceltaChat(b) ? ` data-chat-scelta="${e(b.id)}" aria-haspopup="menu" aria-expanded="false"` : '')
+/** Vero quando un clic su un agente finisce davvero sulla chat del suo bot (e quel bot ha più schede aperte). */
+export const vaAllaChat = (a, b) => Boolean(b && (b.sessione || !a.terminale) && chatDi(b) && haSceltaChat(b))
 
 // ---------- intestazione: un avviso solo quando una fonte è ferma ----------
 /**
@@ -391,7 +399,7 @@ function elencoTabellone(q, v, filtrato) {
     const bersaglio = versoAgente(a, f && f.diBot)
     const fa = (a.stato === 'aspetta te' && a.domanda ? a.domanda : a.dettaglio) || ''
     const secondi = a.daSecondi ?? (a.da ? (q.quando - a.da) / 1000 : null)
-    return `<li><button type="button" class="chi-r c-${chiave(a.stato)}" data-k="chi:${e(a.chiave)}"${azApri(bersaglio)} title="${a.bot ? T.tabellone.openChat : T.tabellone.openTerminal}">${ritratto({ nome: a.nome, bot: a.bot, ico: f ? f.ico : a.nome, foto: f ? f.foto : null, sua: f ? f.sua : null, emoji: f ? f.emoji : null, sbx: sbx.perAgente.get(a.chiave) })}<span class="chi-nome taglia">${suServer(a)}${e(nomeBreve(a))}</span><span class="chi-dove taglia">${e(a.bot ? T.bot.tag : a.progetto)}${secondi === null ? '' : ` · ${durata(secondi)}`}</span><span class="chi-fa taglia">${fa ? e(fa) : `<span class="muto">${T.tabellone.noDetail}</span>`}</span></button></li>`
+    return `<li><button type="button" class="chi-r c-${chiave(a.stato)}" data-k="chi:${e(a.chiave)}"${azApri(bersaglio)}${vaAllaChat(a, f && f.diBot) ? azScegliChat(f.diBot) : ''} title="${a.bot ? T.tabellone.openChat : T.tabellone.openTerminal}">${ritratto({ nome: a.nome, bot: a.bot, ico: f ? f.ico : a.nome, foto: f ? f.foto : null, sua: f ? f.sua : null, emoji: f ? f.emoji : null, sbx: sbx.perAgente.get(a.chiave) })}<span class="chi-nome taglia">${suServer(a)}${e(nomeBreve(a))}</span><span class="chi-dove taglia">${e(a.bot ? T.bot.tag : a.progetto)}${secondi === null ? '' : ` · ${durata(secondi)}`}</span><span class="chi-fa taglia">${fa ? e(fa) : `<span class="muto">${T.tabellone.noDetail}</span>`}</span></button></li>`
   }
   const resto = v.lista.length - QUANTI_IN_ELENCO
   const office = `<button type="button" class="collega" data-vista="ufficio" data-stato="${filtrato ? '' : e(v.stato)}" data-fornitore="${filtrato ? '' : v.fornitore}" data-k="chi:office">${filtrato ? T.tabellone.clearOffice : T.tabellone.showInOffice}</button>`
@@ -668,6 +676,7 @@ export function flusso(q, ora) {
     const vivi = b.worker.filter((w) => w.agenti.length)
     const conLead = lead && b !== lead ? tra(b.nome, lead.nome) : []
     return {
+      id: b.id,
       nome: b.nome,
       aperti: b.item.length,
       ico: chiaveIcona(b),
@@ -675,6 +684,7 @@ export function flusso(q, ora) {
       sua: suaDi(b),
       emoji: b.emoji ?? null,
       chat: chatDi(b),
+      chatTabs: b.chatTabs,
       server: b.server ? b.server.nome : '',
       ctx: CTX.diBot(q, b),
       previsto: false,
@@ -915,7 +925,7 @@ function disegno(f, largo, vista = {}) {
   const o = f.orchestratore
   const [xt, wt] = m.tu, [xh, wh] = m.lead, [xu, wu] = m.uff
   const yTu = Y.tu + A.tu / 2, yLead = Y.lead - A.lead / 2, yLeadGiu = Y.lead + A.lead / 2
-  const chatLead = o ? (o.snodo ? azVai('coda') : azApri(o.chat, 'bot:' + o.nome)) : ''
+  const chatLead = o ? (o.snodo ? azVai('coda') : azApri(o.chat, 'bot:' + o.nome) + azScegliChat(o)) : ''
   const clicChat = (b) => (b.snodo ? T.hover.queueView : T.hover.botChat(b.nome, b.chat))
   const codaDice = o ? [T.hover.toYou(o.nome), T.hover.tasksWaitingAnswer(plurale(o.aspettano, ...T.n.taskIs)), T.hover.inQueueOverall(o.inCoda), T.hover.queueView] : []
   if (o && o.aspettano) {
@@ -976,7 +986,7 @@ function disegno(f, largo, vista = {}) {
     const { r } = posto(i), x = xb[i], su = cima[r]
     // Dal centro parte un filo per ogni bot della prima riga e uno per ogni canale.
     const xa = xh + (mete.indexOf(arrivo[i]) - (mete.length - 1) / 2) * Math.min(26, (wh - 30) / Math.max(mete.length, 1))
-    const chat = azApri(b.chat, 'bot:' + b.nome)
+    const chat = azApri(b.chat, 'bot:' + b.nome) + azScegliChat(b)
     const filo = chat + info(`${f.lead} ↔ ${b.nome}`, b.previsto ? T.hover.comingSoonNotBot : f.diTutti ? T.hover.openInQueue(plurale(b.aperti, ...T.n.openItem)) : T.hover.today(messaggi(b.msg)), b.vivo ? T.hover.active15 : '', clicChat(b))
     const via = r ? `M${xa} ${yLeadGiu} L${arrivo[i]} ${cima[0] - 12} V${su - 9} H${x} V${su - 2}` : `M${xa} ${yLeadGiu} L${x} ${su - 2}`
     // I fili accesi si disegnano dopo, sopra quelli fermi che fanno la stessa strada.
@@ -1264,8 +1274,9 @@ function menuScelte(q) {
 /** Dove si risponde a una voce: la chat del bot che ce l'ha. Se Orca non la trova (o non si sa dov'è), la sua scheda nella Panoramica. */
 const versoChat = (q, v) => {
   const nome = (v && v.bot) || q.coda.bot
-  const chat = chatDi(q.bot.find((b) => b.nome === nome && (!v || (b.server?.via ?? '') === (v.server?.via ?? ''))))
-  return { azione: azApri(chat, 'bot:' + nome), dice: chat ? T.coda.answerIn(nome) : T.coda.goCard(nome), inOrca: Boolean(chat) }
+  const bot = q.bot.find((b) => b.nome === nome && (!v || (b.server?.via ?? '') === (v.server?.via ?? '')))
+  const chat = chatDi(bot)
+  return { azione: azApri(chat, 'bot:' + nome) + (chat ? azScegliChat(bot) : ''), dice: chat ? T.coda.answerIn(nome) : T.coda.goCard(nome), inOrca: Boolean(chat) }
 }
 
 /**
@@ -1428,7 +1439,7 @@ const suCosaBot = (b, s, q) => suCosa({ agente: b.agente || (s ? s.agente : ''),
 function tabellaBot(b, ora, n, q, vista) {
   const [k, testo, lavora] = statoBot(b)
   const prove = inSandbox(q).perBot.get(b.id)
-  const testa = `<div class="bot-testa">${ritratto({ nome: b.nome, ico: chiaveIcona(b), bot: true, foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null, sbx: prove })}<div class="bot-chi"><div class="bot-riga"><span class="bot-nome taglia">${suServer(b)}${e(nomeBreve(b))}</span>${lavora ? `<span class="stati"><span class="stato lavoro">${segno('lavoro')}${e(lavora)}</span><span class="stato ${k}">${segno(k)}${e(testo)}</span></span>` : `<span class="stato ${k}">${segno(k)}${e(testo)}</span>`}${vecchioSu(b)}</div><p class="bot-cosa">${e(b.specialita)}</p>${suCosaBot(b, sessioneDi(q, b.nome), q)}${tastiSandbox(prove, 'bot:' + b.id)}${chatDi(b) ? `<button type="button" class="collega chat"${azApri(chatDi(b))}>${T.bot.openChat}</button>` : ''}</div></div>`
+  const testa = `<div class="bot-testa">${ritratto({ nome: b.nome, ico: chiaveIcona(b), bot: true, foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null, sbx: prove })}<div class="bot-chi"><div class="bot-riga"><span class="bot-nome taglia">${suServer(b)}${e(nomeBreve(b))}</span>${lavora ? `<span class="stati"><span class="stato lavoro">${segno('lavoro')}${e(lavora)}</span><span class="stato ${k}">${segno(k)}${e(testo)}</span></span>` : `<span class="stato ${k}">${segno(k)}${e(testo)}</span>`}${vecchioSu(b)}</div><p class="bot-cosa">${e(b.specialita)}</p>${suCosaBot(b, sessioneDi(q, b.nome), q)}${tastiSandbox(prove, 'bot:' + b.id)}${chatDi(b) ? `<button type="button" class="collega chat"${azApri(chatDi(b))}${azScegliChat(b)}>${T.bot.openChat}</button>` : ''}</div></div>`
   // La scheda personaggio: la sessione del bot come la vede il Motore (la sua casa è ~/.orca/bots/<nome>).
   const s = sessioneDi(q, b.nome)
   // Lo stato della sessione: quello del file di stato, se è fresco; altrimenti quello che dice Orca del bot.
@@ -1874,7 +1885,7 @@ function schedaAgente(a, stanza, dati) {
   const tipo = cheCosa(a, dati.q)
   const figli = bot && (bot.figli || []).length ? `<p class="muto">${T.hover.startedAgents(plurale(bot.figli.length, ...T.n.agent), contaFigli(bot.figli).parole)}</p>` : ''
   const altro = [a.scheda && a.scheda !== a.nome ? T.ufficio.tab(a.scheda) : '', a.inSfondo ? T.ufficio.inBackground : '', !a.inOrca && !a.bot ? T.ufficio.outsideOrca : ''].filter(Boolean)
-  const va = siApre(bersaglio) ? `<button type="button" class="tasto"${azApri(bersaglio)}>${a.bot ? T.ufficio.openChat : a.terminale ? T.ufficio.openTerminal : T.ufficio.openInOrca} ›</button>` : `<span class="muto">${T.ufficio.noTab}</span>`
+  const va = siApre(bersaglio) ? `<button type="button" class="tasto"${azApri(bersaglio)}${a.bot && bot && vaAllaChat(a, bot) ? azScegliChat(bot) : ''}>${a.bot ? T.ufficio.openChat : a.terminale ? T.ufficio.openTerminal : T.ufficio.openInOrca} ›</button>` : `<span class="muto">${T.ufficio.noTab}</span>`
   return `<aside class="scheda-agente box c-${k}${SVEGLIO(a) || a.insieme ? ' acceso' : ''}${a.insieme ? ' anche-lavoro' : ''}" id="scheda-agente" aria-label="${e(a.nome)}"><span class="tag">${e(tipo)} · ${e(stanza)}</span><button type="button" class="chiudi" data-scegli="" data-k="scheda:chiudi" aria-label="${T.ufficio.closeCard}" title="${T.ufficio.close}">✕</button>
     <div class="chi">${ritratto({ nome: a.nome, bot: a.bot, ...dati.fotoBot.get(a.nome.toLowerCase()), ...cartDi(a, dati.q), sbx: a.sbx, ctx: ctxDi(a) })}<div><div class="nome taglia">${suServer(a)}${e(nomeBreve(a))}</div>${numeroCtx(a, 'div')}${a.insieme ? `<div class="s">${dueSegni(a.insieme)}</div>` : `<div class="s c-${k}">${segno(k)} ${e(dici(a.stato))}${secondi === null ? '' : T.tempo.forDur(durata(secondi))}${a.statoVecchio ? ` · ${T.fermo.notUpdated}` : ''}</div>`}${suCosa(a, dati.q)}${tastiSandbox(a.sbx, 'scheda')}${fa ? `<div class="fa">${e(fa)}</div>` : `<div class="fa muto">${T.ufficio.nothingToReport}</div>`}</div></div>
     ${statistiche(a, dati.ora)}${figli}${altro.length ? `<p class="meta">${altro.map((t) => `<span>${e(t)}</span>`).join('')}</p>` : ''}
@@ -2429,4 +2440,4 @@ export function runs(q, ora, stato) {
     ${saluteRuns(s, ora)}`
 }
 
-CTX.usa({ azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente })
+CTX.usa({ azApri, azScegliChat, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, vaAllaChat, versoAgente })

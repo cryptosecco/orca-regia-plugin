@@ -789,6 +789,13 @@ h2 + .zona { border-top: 0; padding-top: 0; }
 .fumetto { position: fixed; z-index: 20; left: 0; top: 0; max-width: min(250px, calc(100vw - 8px)); display: grid; gap: 1px; padding: 6px 9px; background: var(--fumetto); border: 1px solid var(--menta2); box-shadow: 0 6px 22px var(--ombra, #000b); font-size: 11px; color: var(--testo); pointer-events: none; overflow-wrap: anywhere; }
 .fumetto b { color: var(--menta); letter-spacing: 0.03em; }
 .fumetto .fa { color: var(--tenue); margin-top: 3px; padding-top: 3px; border-top: 1px dashed var(--riga2); }
+/* Il menu compatto per scegliere fra le schede chat aperte di un bot. */
+.chat-scelta { position: fixed; z-index: 21; left: 0; top: 0; display: grid; gap: 2px; min-width: 180px; max-width: min(320px, calc(100vw - 8px)); max-height: min(300px, calc(100vh - 16px)); padding: 4px; overflow-y: auto; background: var(--fumetto); border: 1px solid var(--menta2); box-shadow: 0 6px 22px var(--ombra, #000b); }
+.chat-voce { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 9px; color: var(--testo); }
+.chat-voce:hover, .chat-voce:focus-visible { background: var(--sopra); color: var(--menta); }
+.chat-voce:focus-visible { outline-offset: -2px; }
+.chat-voce .pallino { width: 7px; height: 7px; }
+.chat-nome { flex: 1; min-width: 0; }
 /* Dove porta un clic si accende un attimo. Con prefers-reduced-motion il bordo resta fermo e poi sparisce. */
 .lampo { outline: 2px solid var(--menta); outline-offset: 3px; animation: lampo 1.7s ease-out both; }
 @keyframes lampo { 0%, 35% { outline-color: var(--menta); outline-offset: 3px; } 100% { outline-color: transparent; outline-offset: 7px; } }

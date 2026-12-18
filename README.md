@@ -179,7 +179,7 @@ Messages between agents are read whole by the worker and cut to subject and firs
 | Review quick reply | `orca agent send --id orca_session_id:<id> --text <text>` | Explicit Send in a Review card; a closed Bot chat is reopened with `orca bot chats open --chat=<id> --bot=<name>` first |
 | Run message reply | `orca orchestration reply --id <msgId> --body <text> --full` | Explicit Send in a Run/ticket row |
 | Ask Router to reassess | `orca orchestration send --run <id> --to run:<id> --from run:<id> --type question --subject "Conditions may be ready, reassess" --body ... --payload <json> --full` | Explicit **Ask Router to reassess** click |
-| Open a Bot chat | `orca bot chats open --chat=<id> --bot=<name> --focus` | Explicit **Open** click on a Bot chat card |
+| Open a Bot chat | `orca bot chats open --chat=<id> --bot=<name> --focus` | Explicit bot or chat **Open** click; when the bot has more than one listed chat tab, a chooser picks the specific tab (single tab opens directly) |
 | Release a finished supervised worker | `orca orchestration worker-release --dispatch <id>` | Explicit confirmed **Clean** in a Bot card's spawned section; only for a settled worker matched to the selected finished child. Idempotent; `retained`/`release_pending`/`release_unknown` are not forced |
 | Close a finished terminal pane | `orca terminal close --terminal <handle>` | Explicit confirmed **Clean** in a Bot card's spawned section; only for a `term_...` child with no usable supervised release |
 | Clear unbound mail in Orca | `orca orchestration reset --messages` | Explicit **Clean in Orca** inside the `run_unbound` confirmation, with the global warning and a confirmation flag. Deletes **all** orchestration messages on that host and cannot be undone |

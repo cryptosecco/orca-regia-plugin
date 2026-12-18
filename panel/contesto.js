@@ -7,9 +7,9 @@
 import { EDIZIONE } from './edizione.js'
 import { T } from './testi.js'
 
-let azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente
+let azApri, azScegliChat, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, vaAllaChat, versoAgente
 export function usa(attrezzi) {
-  ;({ azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente } = attrezzi)
+  ;({ azApri, azScegliChat, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, vaAllaChat, versoAgente } = attrezzi)
 }
 const ALTRO = EDIZIONE.contesto || {}
 
@@ -159,14 +159,16 @@ export function contesto(q, ora) {
     const f = a.bot ? fotoBot.get(a.nome.toLowerCase()) : null
     return a.bot ? ritratto({ nome: a.nome, bot: true, ico: f ? f.ico : a.nome, foto: f ? f.foto : null, sua: f ? f.sua : null, emoji: f ? f.emoji : null }) : QUADRATO
   }
-  const bersaglioDi = (a) => versoAgente(a, a.bot ? fotoBot.get(a.nome.toLowerCase())?.diBot : null)
+  const botDi = (a) => (a.bot ? fotoBot.get(a.nome.toLowerCase())?.diBot : null)
+  const bersaglioDi = (a) => versoAgente(a, botDi(a))
+  const scegliDi = (a) => (vaAllaChat(a, botDi(a)) ? azScegliChat(botDi(a)) : '')
   const dove = (a) => (a.di ? T.contesto.otherChat(a.di) : a.bot ? T.bot.tag : a.progetto || T.ufficio.agent)
   // Un'altra chat di un bot, senza un terminale, si apre dalla sua cartella.
   const clic = (a) => (a.bot ? T.contesto.clickChat : a.di && !a.terminale ? T.contesto.clickOther : T.contesto.clickTerminal)
   // Di un'altra chat di un bot si dice per prima cosa di chi è.
   const fa = (a, stato) => (a.di ? `${T.contesto.otherChat(a.di)} · ${stato.testo}` : stato.testo)
   const riga = ({ a, ctx, stato }) =>
-    `<li><button type="button" class="fin k-${ctx.tono}${ctx.vecchio ? ' vecchio' : ''}${stato.fase ? ' in-ciclo' : ''}" data-k="fin:${e(a.chiave)}"${azApri(bersaglioDi(a))}${info(`${a.nome} · ${dove(a)}`, dettoCtx(a), stato.testo, ALTRO.misurato ? ALTRO.misurato(a, oraDi) : '', ctx.vecchio ? T.contesto.stoppedSince(oraDi(a.vecchio)) : '', clic(a))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span>${barraSoglie(ctx)}<b class="fin-p num">${ctx.numero}%</b><span class="fin-s taglia">${e(fa(a, stato))}${ctx.vecchio ? ` · ${T.fermo.notUpdated}` : ''}</span></button></li>`
+    `<li><button type="button" class="fin k-${ctx.tono}${ctx.vecchio ? ' vecchio' : ''}${stato.fase ? ' in-ciclo' : ''}" data-k="fin:${e(a.chiave)}"${azApri(bersaglioDi(a))}${scegliDi(a)}${info(`${a.nome} · ${dove(a)}`, dettoCtx(a), stato.testo, ALTRO.misurato ? ALTRO.misurato(a, oraDi) : '', ctx.vecchio ? T.contesto.stoppedSince(oraDi(a.vecchio)) : '', clic(a))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span>${barraSoglie(ctx)}<b class="fin-p num">${ctx.numero}%</b><span class="fin-s taglia">${e(fa(a, stato))}${ctx.vecchio ? ` · ${T.fermo.notUpdated}` : ''}</span></button></li>`
   const rigaSenza = ({ a, perche }) =>
     `<li><div class="fin senza"${info(`${a.nome} · ${dove(a)}`, T.contesto.noDataHover(perche))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span><span class="fin-vuota" aria-hidden="true"></span><b class="fin-p num" aria-label="${T.contesto.noDataAria}">—</b><span class="fin-s taglia">${e(perche)}</span></div></li>`
   const pieni = con.filter((r) => r.ctx.numero >= 60).length

@@ -388,6 +388,12 @@ const TESTI = {
   },
 
   // The bot cards (Overview).
+  chatTabs: {
+    choose: (nome) => `Chat tabs for ${nome}`,
+    home: 'Home',
+    untitled: 'Chat',
+    tab: (titolo, stato) => (stato ? `${titolo} · ${stato}` : titolo)
+  },
   bot: {
     tag: 'bot',
     openChat: 'open chat ›',
