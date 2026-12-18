@@ -32,23 +32,30 @@ export function risolviVoce(voce: VoceCoda, scelte: Record<string, SceltaInviata
     const opzioni: number[] = []
     let quando = 0
     const esatta = mappa[`${base}:${q}`]
-    if (esatta && Number.isInteger(esatta.o) && esatta.o >= 0 && esatta.o < quesito.opzioni.length) {
-      opzioni.push(esatta.o)
+    const esatte = esatta && Array.isArray(esatta.os) && esatta.os.length
+      ? esatta.os.filter((o) => Number.isInteger(o) && o >= 0 && o < quesito.opzioni.length)
+      : esatta && Number.isInteger(esatta.o) && esatta.o >= 0 && esatta.o < quesito.opzioni.length
+        ? [esatta.o]
+        : []
+    if (esatte.length) {
+      for (const o of esatte) if (!opzioni.includes(o)) opzioni.push(o)
       quando = Math.max(quando, Number.isFinite(esatta.quando) ? esatta.quando : 0)
     }
-    const prefisso = `${base}:${q}:`
-    for (const chiave of chiavi) {
-      if (!chiave.startsWith(prefisso)) continue
-      const s = mappa[chiave]
-      const daChiave = Number(chiave.slice(prefisso.length))
-      const o = Number.isInteger(daChiave) ? daChiave : s?.o
-      if (!Number.isInteger(o) || o < 0 || o >= quesito.opzioni.length) continue
-      if (!opzioni.includes(o)) opzioni.push(o)
-      if (s && Number.isFinite(s.quando)) quando = Math.max(quando, s.quando)
+    if (!(esatta && Array.isArray(esatta.os))) {
+      const prefisso = `${base}:${q}:`
+      for (const chiave of chiavi) {
+        if (!chiave.startsWith(prefisso)) continue
+        const s = mappa[chiave]
+        const daChiave = Number(chiave.slice(prefisso.length))
+        const o = Number.isInteger(daChiave) ? daChiave : s?.o
+        if (!Number.isInteger(o) || o < 0 || o >= quesito.opzioni.length) continue
+        if (!opzioni.includes(o)) opzioni.push(o)
+        if (s && Number.isFinite(s.quando)) quando = Math.max(quando, s.quando)
+      }
     }
     if (!opzioni.length) return
     opzioni.sort((a, b) => a - b)
-    const etichetta = opzioni.map((o) => quesito.opzioni[o]?.etichetta || '').filter(Boolean).join(' · ') || 'choice sent'
+    const etichetta = opzioni.map((o) => quesito.opzioni[o]?.etichetta || '').filter(Boolean).join(', ') || 'choice sent'
     risposte[q] = { opzioni, quando, etichetta }
     recenti.push({
       uid: voce.uid,
@@ -73,7 +80,7 @@ export function sceltaGia(scelte: Record<string, SceltaInviata> | null | undefin
   if (!scelte || typeof scelte !== 'object') return null
   const base = baseDi(uid, evento)
   const esatta = scelte[`${base}:${q}`]
-  if (esatta && Number.isInteger(esatta.o) && Number.isFinite(esatta.quando)) return esatta
+  if (esatta && (Number.isInteger(esatta.o) || (Array.isArray(esatta.os) && esatta.os.length)) && Number.isFinite(esatta.quando)) return esatta
   const prefisso = `${base}:${q}:`
   for (const [chiave, s] of Object.entries(scelte)) {
     if (chiave.startsWith(prefisso) && s && Number.isInteger(s.o) && Number.isFinite(s.quando)) return s

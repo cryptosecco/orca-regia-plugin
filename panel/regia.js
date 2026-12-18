@@ -33,7 +33,7 @@ let vista = 'panoramica'
 // Della coda anche `esiti`: le scelte premute in questo pannello (copiate, in invio, non riuscite, cambiate), per
 // V.chiaveScelta; quelle già inviate le sa il worker (`quadro.scelte`). Spariscono quando la domanda cambia
 // o la voce esce dalla coda.
-const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {} }
+const scelte = { lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {}, selezioni: {} }
 // Revisione delle conversazioni e Run / 工单: l'ultimo quadro coerente dal worker e lo stato del pannello.
 const rev = {
   dati: null,
@@ -427,6 +427,7 @@ async function carica(nome = 'regia.quadro') {
     animazioni(quadro)
     muovi(prima, quadro)
     scelte.esiti = esitiVivi(scelte.esiti, quadro)
+    scelte.selezioni = selezioniVive(scelte.selezioni, quadro)
     disegna()
     lampeggia(quadro)
     if (vista === 'revisione' || vista === 'runs') void caricaRevisione(false)
@@ -812,6 +813,16 @@ function esitiVivi(esiti, q) {
   return Object.fromEntries(Object.entries(esiti).filter(([k, es]) => vive.some((t) => k.startsWith(t)) && (es.stato === 'invio' || !q?.scelte?.[k])))
 }
 
+/** Le opzioni accese nelle domande a più scelte: restano solo finché la domanda è la stessa e non è già risolta. */
+function selezioniVive(selezioni, q) {
+  const vive = new Set()
+  for (const v of q?.coda?.voci ?? []) {
+    if (v.stato !== 'needs_you' || !v.domanda?.evento) continue
+    ;(v.domanda.domande || []).forEach((_, i) => vive.add(V.chiaveScelta(v.uid, v.domanda.evento, i)))
+  }
+  return Object.fromEntries(Object.entries(selezioni || {}).filter(([k]) => vive.has(k) && !q?.scelte?.[k]))
+}
+
 /** Quanto aspetta il pannello il worker: rilegge l'item e manda il messaggio, due comandi della CLI. */
 const ATTESA_SCELTA_MS = 45_000
 
@@ -819,20 +830,20 @@ const ATTESA_SCELTA_MS = 45_000
  * Niente parte: si segna la scelta, si prova a copiare la risposta pronta (V.testoRisposta) e si apre la
  * chat del bot che ha l'item, dove la si incolla o la si scrive.
  */
-async function copiaEApri(d, voce, q, o, chiave, el = null) {
+async function copiaEApri(d, voce, q, o, chiave, el = null, os = undefined) {
   // Prima si segna la scelta, così si vede subito; la copia può non riuscire, o non rispondere mai (un
   // pannello senza gli appunti): le si dà al massimo un attimo.
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'aperta', copiata: false } }
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o, ...(os ? { os } : {}), stato: 'aperta', copiata: false } }
   disegna()
   let copiata = false
   try {
-    await Promise.race([navigator.clipboard.writeText(V.testoRisposta(voce, q, o)), new Promise((_, no) => setTimeout(() => no(new Error('clipboard timeout')), 800))])
+    await Promise.race([navigator.clipboard.writeText(V.testoRisposta(voce, q, o, os)), new Promise((_, no) => setTimeout(() => no(new Error('clipboard timeout')), 800))])
     copiata = true
   } catch {
     // Il pannello può non avere gli appunti: la scelta resta scritta sotto la domanda.
   }
   if (copiata) {
-    scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'aperta', copiata } }
+    scelte.esiti = { ...scelte.esiti, [chiave]: { o, ...(os ? { os } : {}), stato: 'aperta', copiata } }
     disegna()
   }
   if (d.chatScelta && apriSceltaChat(el, d.ripiego || '')) return
@@ -841,31 +852,33 @@ async function copiaEApri(d, voce, q, o, chiave, el = null) {
 }
 
 /**
- * Un'opzione di una domanda della coda. Con un bot nel menu «Send choices to» la scelta va a lui: il pannello
- * manda al worker solo la voce, l'evento della domanda e due numeri, e il worker rilegge l'item da Orca e
- * manda il messaggio. Mentre parte, e dopo, i tasti di quella domanda sono spenti; se non parte si dice
- * perché e si può riprovare. Senza un bot non parte niente: copia e apre la chat.
+ * Una scelta combinata di una domanda della coda. Con un bot nel menu «Send choices to» la scelta va a lui:
+ * il pannello manda al worker solo la voce, l'evento della domanda e i numeri delle opzioni, e il worker
+ * rilegge l'item da Orca e manda il messaggio. Mentre parte, e dopo, i tasti di quella domanda sono spenti;
+ * se non parte si dice perché e si può riprovare. Senza un bot non parte niente: copia e apre la chat.
  */
-async function scegli(d, el = null) {
-  const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
-  const q = Number(d.q), o = Number(d.o)
-  const quesito = voce && voce.domanda?.evento === d.evento ? voce.domanda.domande?.[q] : undefined
-  if (!quesito || !quesito.opzioni?.[o]) {
+async function mandaScelta(d, voce, q, indici, el = null) {
+  const quesito = voce.domanda.domande?.[q]
+  const os = Array.isArray(indici) ? [...new Set(indici)].sort((a, b) => a - b) : []
+  if (!quesito || !os.length || os.some((i) => !quesito.opzioni?.[i])) {
     // La domanda è cambiata tra il disegno e il clic: si ridisegna e non parte niente.
     avviso(T.pannello.questionChanged)
     disegna()
     return
   }
-  const chiave = V.chiaveScelta(voce.uid, voce.domanda.evento, q, quesito.multi ? o : undefined)
-  if (!V.botScelte(quadro)) return copiaEApri(d, voce, q, o, chiave, el)
+  const multi = Boolean(quesito.multi)
+  const o = os[0]
+  const selezione = multi ? os : undefined
+  const chiave = V.chiaveScelta(voce.uid, voce.domanda.evento, q)
+  if (!V.botScelte(quadro)) return copiaEApri(d, voce, q, o, chiave, el, selezione)
   const prima = V.esitiDi(quadro, scelte.esiti)[chiave]
   // Un secondo clic (o un doppio clic) mentre parte, o dopo che è partita, non fa niente.
   if (prima && (prima.stato === 'invio' || prima.stato === 'inviata')) return
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o, stato: 'invio' } }
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o, ...(selezione ? { os: selezione } : {}), stato: 'invio' } }
   disegna()
   let esito
   try {
-    esito = await api.plugin.request('regia.scelta', { item: voce.uid, evento: voce.domanda.evento, q, o }, { timeoutMs: ATTESA_SCELTA_MS })
+    esito = await api.plugin.request('regia.scelta', { item: voce.uid, evento: voce.domanda.evento, q, o, ...(selezione ? { os: selezione } : {}) }, { timeoutMs: ATTESA_SCELTA_MS })
   } catch (errore) {
     esito = { stato: 'errore', motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
   }
@@ -873,15 +886,71 @@ async function scegli(d, el = null) {
   if (esito?.stato === 'spento') {
     const { [chiave]: _, ...resto } = scelte.esiti
     scelte.esiti = resto
-    return copiaEApri(d, voce, q, o, chiave, el)
+    return copiaEApri(d, voce, q, o, chiave, el, selezione)
   }
   const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
+  const esitoOs = Array.isArray(esito?.os) && esito.os.length ? esito.os : selezione
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, ...(esitoOs ? { os: esitoOs } : {}), stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
+  if (stato === 'inviata') {
+    const { [chiave]: _, ...resto } = scelte.selezioni
+    scelte.selezioni = resto
+  }
   disegna()
   // Una domanda cambiata: si rilegge subito la coda, così la carta mostra quella nuova. Una scelta inviata:
   // il worker l'ha già tolta dalla coda locale, e si ridisegna subito senza aspettare il giro successivo.
   if (stato === 'cambiata') void carica('regia.aggiorna')
   else if (stato === 'inviata') void carica()
+}
+
+async function scegli(d, el = null) {
+  const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
+  const q = Number(d.q), o = Number(d.o)
+  if (!voce || voce.domanda?.evento !== d.evento) {
+    avviso(T.pannello.questionChanged)
+    disegna()
+    return
+  }
+  return mandaScelta(d, voce, q, [o], el)
+}
+
+function cambiaMulti(el) {
+  const d = el?.dataset
+  if (!d) return
+  const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
+  const q = Number(d.q), i = Number(d.o)
+  const quesito = voce && voce.domanda?.evento === d.evento ? voce.domanda.domande?.[q] : undefined
+  if (!quesito?.multi || !quesito.opzioni?.[i]) {
+    avviso(T.pannello.questionChanged)
+    disegna()
+    return
+  }
+  const chiave = V.chiaveScelta(voce.uid, voce.domanda.evento, q)
+  const prima = V.esitiDi(quadro, scelte.esiti)[chiave]
+  if (prima && (prima.stato === 'invio' || prima.stato === 'inviata')) return
+  const attuali = (scelte.selezioni[chiave] || []).filter((n) => quesito.opzioni?.[n])
+  const dopo = attuali.includes(i) ? attuali.filter((n) => n !== i) : [...attuali, i].sort((a, b) => a - b)
+  const resto = { ...scelte.selezioni }
+  if (dopo.length) resto[chiave] = dopo
+  else delete resto[chiave]
+  scelte.selezioni = resto
+  disegna()
+}
+
+async function inviaMulti(el) {
+  const d = el?.dataset
+  if (!d) return
+  const voce = (quadro?.coda?.voci ?? []).find((v) => v.uid === d.scelta)
+  const q = Number(d.q)
+  const quesito = voce && voce.domanda?.evento === d.evento ? voce.domanda.domande?.[q] : undefined
+  if (!voce || !quesito?.multi) {
+    avviso(T.pannello.questionChanged)
+    disegna()
+    return
+  }
+  const chiave = V.chiaveScelta(voce.uid, voce.domanda.evento, q)
+  const indici = (scelte.selezioni[chiave] || []).filter((i) => quesito.opzioni?.[i])
+  if (!indici.length) return
+  return mandaScelta(d, voce, q, indici, el)
 }
 
 // ---------- Pulizia esplicita: agenti finiti di un bot (SPAWNED) e mail di run_unbound ----------
@@ -1062,6 +1131,10 @@ document.addEventListener('click', async (evento) => {
   } else if ('runsUnboundAnnulla' in d) {
     rev.unboundConfirm = null
     disegna()
+  } else if ('multiOpzione' in d) {
+    cambiaMulti(el)
+  } else if ('inviaMulti' in d) {
+    await inviaMulti(el)
   } else if ('scelta' in d) {
     await scegli(d, el)
   } else if ('tab' in d) {

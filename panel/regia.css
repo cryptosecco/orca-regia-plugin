@@ -475,6 +475,11 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .scelta[disabled]:hover { border-color: var(--riga); background: var(--pan); }
 .scelta.premuta[disabled]:hover { border-color: var(--sc); }
 .scelta .spunta { color: var(--verde); font-weight: 700; margin-left: auto; flex: none; }
+.scelta.multi[aria-pressed="true"] { --sc: var(--menta); border-color: var(--sc); box-shadow: inset 3px 0 0 var(--sc); }
+.scelta.multi[aria-pressed="true"] .lettera { color: var(--sc); }
+.invia-multi { justify-self: start; display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; padding: 6px 11px; border: 1px solid var(--menta); background: var(--carta); color: var(--testo); font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.invia-multi:hover { background: var(--pan2); }
+.invia-multi[disabled] { opacity: 0.45; cursor: default; }
 .nota-multi { font-size: 10.5px; }
 .dopo-scelta { font-size: 11px; color: var(--c); overflow-wrap: anywhere; }
 /* Avviso in coda per una voce che parla di una carta «Create bot», che Orca disegna solo nella chat del bot. */

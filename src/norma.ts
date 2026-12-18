@@ -5,7 +5,7 @@
 // messaggio o di un prompt.
 import { EDIZIONE } from './edizione'
 import { NOME, opzioniPredefinite, type Opzioni } from './opzioni'
-import type { Agente, AltraChat, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Messaggio, OffertaBot, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
+import type { Agente, AgenteScheda, AltraChat, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Messaggio, OffertaBot, Progetto, Prova, Quadro, Scheda, VoceCoda } from './protocol'
 
 type Grezzo = any
 
@@ -98,7 +98,7 @@ export function quesitiDi(q: Grezzo): import('./protocol').Quesito[] {
     })
 }
 
-/** La chiave di una scelta, la stessa del pannello: voce, evento della domanda, domanda; con più scelte possibili anche l'opzione. */
+/** La chiave di una scelta, la stessa del pannello: voce, evento della domanda, domanda; con più scelte possibili anche l'opzione (chiavi storiche). */
 export const chiaveScelta = (uid: string, evento: string, q: number, o?: number): string => `${uid}:${evento}:${q}${o === undefined ? '' : ':' + o}`
 
 /**
@@ -130,13 +130,19 @@ export function oraScelta(ms: number): string {
  */
 const SIGLA = /^[A-Za-z0-9][A-Za-z0-9:_-]{0,127}$/
 
-/** La richiesta del pannello quando si preme un'opzione, controllata: solo uid, evento e due numeri nei limiti di Orca. */
+/** La richiesta del pannello quando si preme un'opzione, controllata: solo uid, evento e numeri nei limiti di Orca. */
 export function richiestaScelta(x: unknown): import('./protocol').RichiestaScelta | null {
   if (!x || typeof x !== 'object') return null
-  const { item, evento, q, o } = x as Record<string, unknown>
+  const { item, evento, q, o, os } = x as Record<string, unknown>
   if (typeof item !== 'string' || !SIGLA.test(item) || typeof evento !== 'string' || !SIGLA.test(evento)) return null
-  if (!Number.isInteger(q) || !Number.isInteger(o)) return null
-  if ((q as number) < 0 || (q as number) >= MASSIMO_QUESITI || (o as number) < 0 || (o as number) >= MASSIMO_OPZIONI) return null
+  if (!Number.isInteger(q) || (q as number) < 0 || (q as number) >= MASSIMO_QUESITI) return null
+  if (os !== undefined) {
+    if (!Array.isArray(os) || os.length < 1 || os.length > MASSIMO_OPZIONI) return null
+    if (os.some((n) => !Number.isInteger(n) || n < 0 || n >= MASSIMO_OPZIONI)) return null
+    const scelti = [...new Set(os as number[])].sort((a, b) => a - b)
+    return { item, evento, q: q as number, o: scelti[0], os: scelti }
+  }
+  if (!Number.isInteger(o) || (o as number) < 0 || (o as number) >= MASSIMO_OPZIONI) return null
   return { item, evento, q: q as number, o: o as number }
 }
 
@@ -151,7 +157,8 @@ export function scelteVive(inviate: unknown, q: Quadro): Record<string, import('
   const fuori: Record<string, import('./protocol').SceltaInviata> = {}
   for (const [chiave, s] of Object.entries(inviate as Record<string, any>)) {
     if (![...vive].some((v) => chiave.startsWith(v)) || !Number.isInteger(s?.o) || typeof s?.quando !== 'number') continue
-    fuori[chiave] = { o: s.o, quando: s.quando, ...(typeof s.server === 'string' && s.server ? { server: s.server } : {}) }
+    const os = Array.isArray(s?.os) && s.os.length && s.os.every((n: unknown) => Number.isInteger(n) && (n as number) >= 0) ? [...new Set(s.os as number[])].sort((a, b) => a - b) : undefined
+    fuori[chiave] = { o: s.o, ...(os ? { os } : {}), quando: s.quando, ...(typeof s.server === 'string' && s.server ? { server: s.server } : {}) }
   }
   return fuori
 }
@@ -209,12 +216,17 @@ export const chatDiGruppo = (chat: unknown): boolean => /^bot-group-member-/.tes
  * Tutto il testo viene dall'item letto da Orca un attimo prima; dal pannello arrivano solo numeri. Nessun
  * percorso né segreto ci entra oltre a quello che c'è già scritto nell'item.
  */
-export function messaggioScelta(x: { numero: number; titolo: string; quesiti: import('./protocol').Quesito[]; q: number; o: number; quando: number; diAltro?: string }): { oggetto: string; corpo: string } | null {
+export function messaggioScelta(x: { numero: number; titolo: string; quesiti: import('./protocol').Quesito[]; q: number; o: number; os?: number[]; quando: number; diAltro?: string }): { oggetto: string; corpo: string } | null {
   const quesito = x.quesiti[x.q]
-  const opzione = quesito?.opzioni[x.o]
-  if (!opzione || !Number.isInteger(x.numero) || x.numero <= 0) return null
-  const lettera = 'ABCDEFGH'[x.o] ?? String(x.o + 1)
-  const suo = EDIZIONE.corpoScelta?.({ numero: x.numero, titolo: rigaPulita(x.titolo, 200), chiede: rigaPulita(quesito.chiede, 500), indice: x.q, quante: x.quesiti.length, lettera, etichetta: rigaPulita(opzione.etichetta, 150), multi: quesito.multi, ora: oraScelta(x.quando) })
+  const indici = (Array.isArray(x.os) && x.os.length ? [...new Set(x.os)] : [x.o]).filter((i) => Number.isInteger(i)).sort((a, b) => a - b)
+  const opzioni = indici.map((i) => quesito?.opzioni[i])
+  if (!quesito || !opzioni.length || opzioni.some((o) => !o) || !Number.isInteger(x.numero) || x.numero <= 0) return null
+  const lettere = indici.map((i) => 'ABCDEFGH'[i] ?? String(i + 1))
+  const etichette = opzioni.map((o) => rigaPulita(o!.etichetta, 150))
+  const lettera = lettere.join(', ')
+  const etichettaUnita = etichette.join(', ')
+  const rigaScelta = indici.map((i, n) => `${lettere[n]} · «${etichette[n]}»`).join(', ')
+  const suo = EDIZIONE.corpoScelta?.({ numero: x.numero, titolo: rigaPulita(x.titolo, 200), chiede: rigaPulita(quesito.chiede, 500), indice: x.q, quante: x.quesiti.length, lettera, etichetta: etichettaUnita, multi: quesito.multi, ora: oraScelta(x.quando) })
   if (suo) return { oggetto: oggettoScelta(x.numero), corpo: suo }
   const corpo = [
     `Your owner chose this with one click in the Regia queue: no typed text.`,
@@ -222,10 +234,10 @@ export function messaggioScelta(x: { numero: number; titolo: string; quesiti: im
     `Item: ${x.numero} · ${rigaPulita(x.titolo, 200)}`,
     ...(x.diAltro ? [`Item of: ${rigaPulita(x.diAltro, 80)}`] : []),
     `Question${x.quesiti.length > 1 ? ` ${x.q + 1} of ${x.quesiti.length}` : ''}: ${rigaPulita(quesito.chiede, 500)}`,
-    `Choice: ${lettera} · «${rigaPulita(opzione.etichetta, 150)}»${quesito.multi ? ' (more than one can be chosen: this is one of them)' : ''}`,
+    `Choice: ${rigaScelta}${quesito.multi ? (indici.length > 1 ? ' (chosen together: one combined answer)' : ' (more than one can be chosen)') : ''}`,
     `Time: ${oraScelta(x.quando)}`,
     ``,
-    `Please record the owner choice on item ${x.numero}: ${rigaPulita(opzione.etichetta, 150)}`,
+    `Please record the owner choice on item ${x.numero}: ${etichettaUnita}`,
     x.diAltro
       ? `Record it on the item as your owner's answer, or pass it to the bot that owns it, so the item leaves Needs you.`
       : `Record it as your owner's answer with \`orca bot item set\` (or your usual item update) so the item leaves Needs you.`
@@ -791,7 +803,10 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     const diQui = (s: Scheda): boolean => (s.server ?? '') === (server ? (server.via ?? false) : '')
     const suo = (s: Scheda, i: number): boolean => diQui(s) && (s.bot === nome || spaziId.has(idScheda[i]) || spaziNome.has(s.nome))
     const casaBot = schede.find((s) => diQui(s) && s.progetto === 'Bots' && (s.bot === nome || s.nome === nome))
-    const sessione = casaBot?.agenti[0]
+    const pesoAgente: Record<string, number> = { 'al lavoro': 0, 'aspetta te': 1, errore: 2, finito: 3, fermo: 4 }
+    const scegliAgente = (lista: AgenteScheda[] | undefined): AgenteScheda | undefined =>
+      [...(lista ?? [])].sort((a, b) => (pesoAgente[a.stato] ?? 5) - (pesoAgente[b.stato] ?? 5) || (b.da ?? -1) - (a.da ?? -1))[0]
+    const sessione = scegliAgente(casaBot?.agenti.filter((a) => !a.worker)) ?? scegliAgente(casaBot?.agenti)
     const chatHome = chat.find((c) => c?.home === true && c.id)
     // Le schede chat aperte sono gli agenti elencati nella casa del bot, non tutte le chat storiche di `bot chats`.
     const idxCasa = casaBot ? schede.indexOf(casaBot) : -1

@@ -241,7 +241,7 @@ The bot that receives your choices is picked in the Queue, in the **Send choices
 - **Where the message lands.** A choice on the receiving bot's own item goes to the item's chat. When that chat belongs to a group of bots, which takes mail only from its members, it goes to the bot's Home chat instead, with the item's number in the subject and the body. A choice on another bot's item goes to the receiving bot's Home chat, with the owner named.
 - **Create bot cards.** When an item that waits on you mentions a Create bot card and has no options of its own, the Queue shows a note on it: Orca draws that card only in the bot's chat, so the note's button opens that bot in Orca, like the item's own link. The chat's title is a hint, not a promise: the card is in the chat the bot posted it from. The proposed bot's name is shown only when the text gives it with `--name` or in bold right after "proposed"; the note is found by its English words.
 - It is up to the bot to record the choice on the item; Orca gives plugins no way to answer an item for you. Nothing is ever chosen for you, not even the recommended option.
-- A question you can answer with several options sends each option on its own.
+- A question that allows several choices uses checkable options and one **Send choice** button; the chosen labels are sent together in one answer, joined with `", "`, and one click cannot send the same question twice.
 
 ### Titles
 

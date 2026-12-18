@@ -1160,7 +1160,7 @@ export const chiaveScelta = (uid, evento, q, o) => `${uid}:${evento}:${q}${o ===
  */
 export function esitiDi(q, locali = {}) {
   const fuori = { ...locali }
-  for (const [chiave, s] of Object.entries(q.scelte || {})) fuori[chiave] = { o: s.o, quando: s.quando, stato: 'inviata' }
+  for (const [chiave, s] of Object.entries(q.scelte || {})) fuori[chiave] = { o: s.o, ...(Array.isArray(s.os) && s.os.length ? { os: s.os } : {}), quando: s.quando, stato: 'inviata' }
   return fuori
 }
 
@@ -1177,20 +1177,39 @@ export const botScelte = (q, v) =>
  * («domanda → scelta» quando le domande sono più d'una), col numero dell'item davanti, perché nella chat
  * le domande aperte possono essere tante. Null: quella scelta non c'è.
  */
-export function testoRisposta(v, q, o) {
+export function testoRisposta(v, q, o, os) {
   const quesiti = quesitiDi(v)
-  const opzione = quesiti[q] && quesiti[q].opzioni[o]
-  if (!opzione) return null
-  return T.coda.answerText(v.numero, quesiti.length > 1 ? quesiti[q].chiede : '', opzione.etichetta)
+  const indici = Array.isArray(os) && os.length ? os : [o]
+  const opzioni = indici.map((i) => quesiti[q] && quesiti[q].opzioni[i])
+  if (!opzioni.length || opzioni.some((x) => !x)) return null
+  return T.coda.answerText(v.numero, quesiti.length > 1 ? quesiti[q].chiede : '', opzioni.map((x) => x.etichetta).join(', '))
 }
 
-/** Le scelte di una domanda che hanno un esito: una sola per una domanda normale, una per opzione se se ne possono scegliere più d'una. */
-const esitiDomanda = (v, q, x, esiti) =>
-  (x.multi ? x.opzioni.map((_, i) => esiti[chiaveScelta(v.uid, v.domanda.evento, q, i)]) : [esiti[chiaveScelta(v.uid, v.domanda.evento, q)]]).filter((es) => es && x.opzioni[es.o])
+/** Le scelte di una domanda che hanno un esito: una sola risposta combinata anche quando se ne possono scegliere più d'una. */
+const esitiDomanda = (v, q, x, esiti) => {
+  const base = chiaveScelta(v.uid, v.domanda.evento, q)
+  if (!x.multi) {
+    const es = esiti[base]
+    return es && x.opzioni[es.o] ? [es] : []
+  }
+  if (esiti[base]) {
+    const es = esiti[base]
+    const indici = Array.isArray(es.os) && es.os.length ? es.os : [es.o]
+    return indici.some((i) => x.opzioni[i]) ? [es] : []
+  }
+  const vecchi = x.opzioni.map((_, i) => esiti[chiaveScelta(v.uid, v.domanda.evento, q, i)]).filter((es) => es && x.opzioni[es.o])
+  if (!vecchi.length) return []
+  const os = [...new Set(vecchi.map((es) => es.o))].sort((a, b) => a - b)
+  return [{ ...vecchi[0], o: os[0], os }]
+}
+
+const etichetteScelta = (esito, opzioni) => {
+  const indici = Array.isArray(esito?.os) && esito.os.length ? esito.os : [esito?.o]
+  return indici.map((i) => opzioni[i]?.etichetta).filter(Boolean).map((x) => `«${e(x)}»`).join(', ')
+}
 
 /** Cosa dice una domanda dopo il clic su una sua opzione. `bot` riceve le scelte; `chi` è il bot della voce, la cui chat si apre. */
-function esitoScelta(esito, opzione, bot, chi) {
-  const scelta = `«${e(opzione.etichetta)}»`
+function esitoScelta(esito, scelta, bot, chi) {
   if (esito.stato === 'aperta') return `<p class="dopo-scelta c-aspetta" role="status">${T.coda.answerThere(scelta, e(chi))}${esito.copiata ? T.coda.copied : ''}</p>`
   if (esito.stato === 'invio') return `<p class="dopo-scelta c-lavoro" role="status">${T.coda.sending(scelta, e(bot))}</p>`
   if (esito.stato === 'inviata') return `<p class="dopo-scelta c-finito" role="status">${T.coda.sent(e(bot), esito.quando ? oraDi(esito.quando) : '', scelta)}</p>`
@@ -1218,13 +1237,13 @@ function avvisoCreaBot(v, dove, verso) {
  * consigliata in evidenza; più domande, un gruppo per domanda. Con un bot nel menu «Send choices to» (`bot`)
  * un clic gli manda la scelta (regia.js, `regia.scelta` nel worker); senza, il clic non manda niente:
  * copia la risposta e apre la chat del bot della voce (`verso`). Il tasto porta solo i numeri della scelta
- * (voce, evento, domanda, opzione): nessun testo del bot finisce negli attributi. Mentre una scelta parte e
- * dopo che è partita, i tasti di quella domanda sono spenti (di una domanda a più scelte, solo quello
- * premuto): niente doppio invio. Una domanda senza opzioni resta testo. Il contesto (l'ultimo commento) si
+ * (voce, evento, domanda, opzione): nessun testo del bot finisce negli attributi. Una domanda a più scelte
+ * accende e spegne le opzioni e manda una sola risposta combinata; mentre una scelta parte e dopo che è
+ * partita, i tasti di quella domanda sono spenti: niente doppio invio. Una domanda senza opzioni resta testo. Il contesto (l'ultimo commento) si
  * mostra solo quando una domanda non c'è. `dove` distingue i tasti della stessa voce in «Decide now» e
  * nella sua corsia; `esiti` sono le scelte con un esito, per `chiaveScelta`.
  */
-function domanda(v, dove, esiti, bot, verso) {
+function domanda(v, dove, esiti, bot, verso, selezioni = {}) {
   const d = v.domanda
   const quesiti = quesitiDi(v)
   const cb = avvisoCreaBot(v, dove, verso)
@@ -1240,6 +1259,26 @@ function domanda(v, dove, esiti, bot, verso) {
       }
       const fatti = esitiDomanda(v, q, x, esiti || {})
       const ferma = (es) => es && (es.stato === 'invio' || es.stato === 'inviata')
+      if (x.multi) {
+        const bloccata = fatti.some(ferma)
+        const esito = fatti[0]
+        const scelti = esito ? (Array.isArray(esito.os) && esito.os.length ? esito.os : [esito.o]).filter((i) => x.opzioni[i]) : []
+        const inCorso = bloccata ? scelti : null
+        const selezionati = (selezioni[chiaveScelta(v.uid, d.evento, q)] || []).filter((i) => x.opzioni[i])
+        const accesi = inCorso || selezionati
+        const tasti = x.opzioni.map((o, i) => {
+          const si = x.consigliata === i
+          const acceso = accesi.includes(i)
+          const spento = bloccata
+          const fa = bloccata && esito?.stato === 'inviata' ? T.coda.sentTo(bot) : bot ? T.coda.pickOneTo(bot) : T.coda.pickOne
+          const dice = `${LETTERE[i] || '·'}: ${o.etichetta}${si ? ` (${T.coda.recommended})` : ''}. ${fa}`
+          return `<button type="button" class="scelta multi${si ? ' si' : ''}${acceso ? ' premuta' : ''}" data-scelta="${e(v.uid)}" data-evento="${e(d.evento)}" data-q="${q}" data-o="${i}" data-multi-opzione="1" data-k="multi:${dove}:${e(v.uid)}:${q}:${i}" title="${e(dice)}" aria-pressed="${acceso}"${spento ? ' disabled' : ''}><b class="lettera" aria-hidden="true">${LETTERE[i] || '·'}</b><span class="op-testo">${e(o.etichetta)}${o.dettaglio ? `<span class="spiega">${e(o.dettaglio)}</span>` : ''}</span>${acceso ? '<span class="spunta" aria-hidden="true">✓</span>' : si ? `<span class="consigliata">${T.coda.recommended}</span>` : ''}</button>`
+        })
+        const nota = `<p class="muto nota-multi">${bot ? T.coda.pickManyTo(e(bot)) : T.coda.pickMany}</p>`
+        const invia = `<button type="button" class="invia-multi" data-invia-multi="1" data-scelta="${e(v.uid)}" data-evento="${e(d.evento)}" data-q="${q}"${bot ? '' : verso.azione} data-k="invia:${dove}:${e(v.uid)}:${q}"${selezionati.length && !bloccata ? '' : ' disabled'}>${e(T.coda.sendChoice)}${selezionati.length ? ` <b class="num">${selezionati.length}</b>` : ''}</button>`
+        const dopo = fatti.map((es) => esitoScelta(es, etichetteScelta(es, x.opzioni), bot || '', chi)).join('')
+        return `<div class="quesito" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p>${tasti.length ? `<div class="scelte">${tasti.join('')}</div>${nota}${invia}` : ''}${dopo}</div>`
+      }
       const tasti = x.opzioni.map((o, i) => {
         const si = x.consigliata === i
         const suo = fatti.find((es) => es.o === i)
@@ -1249,8 +1288,7 @@ function domanda(v, dove, esiti, bot, verso) {
         const dice = `${LETTERE[i] || '·'}: ${o.etichetta}${si ? ` (${T.coda.recommended})` : ''}. ${fa}`
         return `<button type="button" class="scelta${si ? ' si' : ''}${premuta ? ` premuta ${suo.stato}` : ''}" data-scelta="${e(v.uid)}" data-evento="${e(d.evento)}" data-q="${q}" data-o="${i}"${bot ? '' : verso.azione} data-k="scelta:${dove}:${e(v.uid)}:${q}:${i}" title="${e(dice)}"${spento ? ' disabled' : ''}${premuta ? ' aria-current="true"' : ''}><b class="lettera" aria-hidden="true">${LETTERE[i] || '·'}</b><span class="op-testo">${e(o.etichetta)}${o.dettaglio ? `<span class="spiega">${e(o.dettaglio)}</span>` : ''}</span>${suo && suo.stato === 'inviata' ? '<span class="spunta" aria-hidden="true">✓</span>' : si ? `<span class="consigliata">${T.coda.recommended}</span>` : ''}</button>`
       })
-      const nota = x.multi ? `<p class="muto nota-multi">${bot ? T.coda.pickManyEach(e(bot)) : T.coda.pickMany}</p>` : ''
-      return `<div class="quesito" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p>${tasti.length ? `<div class="scelte">${tasti.join('')}</div>${nota}` : ''}${fatti.map((es) => esitoScelta(es, x.opzioni[es.o], bot || '', chi)).join('')}</div>`
+      return `<div class="quesito" role="group" aria-label="${e(x.chiede)}"><p class="chiede">${molti ? `<b class="num">${q + 1}.</b> ` : ''}${e(x.chiede)}</p>${tasti.length ? `<div class="scelte">${tasti.join('')}</div>` : ''}${fatti.map((es) => esitoScelta(es, etichetteScelta(es, x.opzioni), bot || '', chi)).join('')}</div>`
     })
     .join('')}</div>`
 }
@@ -1283,23 +1321,23 @@ const versoChat = (q, v) => {
  * Una decisione in cima: la testa (progetto, scadenza, titolo) è un tasto che apre la chat del bot, sotto
  * ci sono le domande coi loro tasti, in fondo il link alla chat. Una carta senza opzioni lo mostra sempre.
  */
-function decisione(v, ora, verso, esiti, bot, lavora = '') {
+function decisione(v, ora, verso, esiti, bot, lavora = '', selezioni = {}) {
   const da = eta(v, ora)
   const conTasti = quesitiDi(v).some((x) => x.opzioni.length)
   return `<li class="dec p${v.priorita}${conTasti ? ' con-tasti' : ''}"><button type="button" class="dec-tasto"${verso.azione} data-k="dec:${e(v.uid)}" title="${e(verso.dice)}">
     <span class="dec-testa">${pallino(v)}<span class="prog taglia">${e(nomeCorsia(v.progetto))}</span>${scadenza(v, ora)}${vecchioSu(v)}</span>
     <span class="dec-cosa">${e(v.testo)}</span>
   </button>
-  <div class="dec-domande">${domanda(v, 'dec', esiti, bot, verso)}</div>
+  <div class="dec-domande">${domanda(v, 'dec', esiti, bot, verso, selezioni)}</div>
   <div class="dec-piede">${da ? `<span class="muto num">${T.coda.open(da)}</span>` : ''}${lavora}<button type="button" class="va collega"${verso.azione} data-k="va:${e(v.uid)}">${e(verso.dice)} ›</button></div></li>`
 }
 
 /** Una voce in corsia: pallino, testo senza il progetto, stato breve, età, scadenza. Un clic apre la domanda. */
-function voceCorsia(v, ora, aperta, verso, esiti, bot, lavora = '') {
+function voceCorsia(v, ora, aperta, verso, esiti, bot, lavora = '', selezioni = {}) {
   const [k, testo] = STATO_BREVE[v.stato] || [chiave((STATO_ITEM[v.stato] || ['fermo'])[0]), (STATO_ITEM[v.stato] || [0, v.stato])[1]]
   const da = eta(v, ora), id = `task-${v.numero}`
   return `<li class="voce p${v.priorita}${v.conPallino || v.priorita < 3 ? '' : ' grigia'}${aperta ? ' aperta' : ''}"><button type="button" class="voce-testa" data-voce="${e(v.uid)}" data-k="voce:${e(v.uid)}" aria-expanded="${aperta ? 'true' : 'false'}" aria-controls="${id}">${pallino(v)}<span class="cosa">${e(v.testo)}</span><span class="sotto"><span class="st c-${k}">${e(testo)}</span>${da ? `<span class="num">${T.coda.open(da)}</span>` : ''}${scadenza(v, ora)}${vecchioSu(v)}${lavora}</span></button>
-    <div class="dettaglio" id="${id}"${aperta ? '' : ' hidden'}>${domanda(v, 'voce', esiti, bot, verso)}${v.chi ? `<div class="muto">${e(v.chi)}</div>` : ''}<button type="button" class="collega"${verso.azione}>${e(verso.dice)} ›</button></div></li>`
+    <div class="dettaglio" id="${id}"${aperta ? '' : ' hidden'}>${domanda(v, 'voce', esiti, bot, verso, selezioni)}${v.chi ? `<div class="muto">${e(v.chi)}</div>` : ''}<button type="button" class="collega"${verso.azione}>${e(verso.dice)} ›</button></div></li>`
 }
 
 const FILTRI = { oggi: (v) => v.oggi, decidere: (v) => v.stato === 'needs_you', corso: (v) => v.stato === 'in_progress' }
@@ -1346,6 +1384,7 @@ export function coda(q, ora, vista = {}) {
   const progetto = typeof vista.progetto === 'string' && c.progetti.includes(vista.progetto) ? vista.progetto : undefined
   const chiuse = new Set(vista.chiuse || []), aperte = new Set(vista.aperte || [])
   const esiti = esitiDi(q, vista.esiti || {})
+  const selezioni = vista.selezioni && typeof vista.selezioni === 'object' ? vista.selezioni : {}
   const bot = botScelte(q)
   // Il bot che riceve la scelta su una voce: quello del menu, o con «the bot that asked» quello della voce.
   const botDi = (v) => botScelte(q, v)
@@ -1353,7 +1392,7 @@ export function coda(q, ora, vista = {}) {
   const quante = fila.reduce((n, x) => n + x.voci.length, 0)
 
   const decidi = prime.length
-    ? `<ol class="decidi">${prime.map((v) => decisione(v, ora, verso(v), esiti, botDi(v), lavora(v))).join('')}</ol>
+    ? `<ol class="decidi">${prime.map((v) => decisione(v, ora, verso(v), esiti, botDi(v), lavora(v), selezioni)).join('')}</ol>
       <p class="sola-lettura muto">${q.invioScelte && q.invioScelte.suo && !EDIZIONE.scelteAllaCoda ? T.coda.choicesGoOwner : bot ? T.coda.choicesGo(e(bot)) : q.invioScelte && q.invioScelte.manca ? T.coda.choicesBotMissing(e(q.invioScelte.manca)) : T.coda.readOnly(c.diTutti ? T.coda.theBot : e(c.bot))}${c.aspettano > prime.length ? T.coda.otherWait(c.aspettano - prime.length) : ''}</p>`
     : `<div class="quieto"><b>${T.coda.nothingToDecideToday}</b><span>${T.coda.whenChoice(c.diTutti ? T.coda.itShowsUp : T.coda.botPutsIt(e(c.bot)))}</span></div>`
 
@@ -1366,7 +1405,7 @@ export function coda(q, ora, vista = {}) {
     const urgenti = [0, 1].map((p) => [p, x.voci.filter((v) => v.priorita === p).length]).filter(([, n]) => n)
     const id = 'corsia-' + (c.progetti.indexOf(x.progetto) + 1)
     return `<section class="corsia${chiusa ? ' chiusa' : ''}"><h3><button type="button" class="corsia-testa" data-corsia="${e(x.progetto)}" data-k="corsia:${e(x.progetto)}" aria-expanded="${chiusa ? 'false' : 'true'}" aria-controls="${id}"><span class="apre" aria-hidden="true">${chiusa ? '▸' : '▾'}</span><span class="nome taglia">${e(x.nome)}</span>${urgenti.length ? `<span class="urgenti">${urgenti.map(([p, n]) => `<span class="u" title="${n} ${PRIORITA[p]}"><span class="pal p${p}" aria-hidden="true"></span><span class="num">${n}</span><span class="suono"> ${PRIORITA[p]}</span></span>`).join('')}</span>` : ''}<span class="quanti num" title="${plurale(x.aperti, ...T.n.openItem)}">${x.voci.length === x.aperti ? x.aperti : T.coda.nOf(x.voci.length, x.aperti)}</span></button></h3>
-      <ol class="voci" id="${id}"${chiusa ? ' hidden' : ''}>${x.voci.map((v) => voceCorsia(v, ora, aperte.has(v.uid), verso(v), esiti, botDi(v), lavora(v))).join('')}</ol></section>`
+      <ol class="voci" id="${id}"${chiusa ? ' hidden' : ''}>${x.voci.map((v) => voceCorsia(v, ora, aperte.has(v.uid), verso(v), esiti, botDi(v), lavora(v), selezioni)).join('')}</ol></section>`
   }
   const vuoto = `<div class="quieto"><b>${NIENTE[filtro]}${progetto === undefined ? '' : T.coda.inLane(e(nomeCorsia(progetto)))}</b><span><button type="button" class="collega" data-filtro-coda="">${T.coda.showWhole}</button></span></div>`
 

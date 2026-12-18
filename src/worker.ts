@@ -645,10 +645,10 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   }
 
   /**
-   * Un'opzione premuta nella coda: con un bot nel menu «Send choices to» la scelta va a quel bot, una
+   * Una scelta premuta nella coda: con un bot nel menu «Send choices to» la scelta va a quel bot, una
    * volta sola; senza, non parte niente (`spento`: il pannello copia la risposta e apre la chat). Dal
-   * pannello arrivano solo uid, evento e due numeri; domanda e opzione si rileggono da Orca un attimo
-   * prima di mandare, e se non sono più quelle non parte niente.
+   * pannello arrivano solo uid, evento e i numeri delle opzioni; domanda e opzioni si rileggono da Orca un
+   * attimo prima di mandare, e se non sono più quelle non parte niente.
    */
   async function scegli(chiesta: unknown): Promise<EsitoScelta> {
     const r = richiestaScelta(chiesta)
@@ -660,21 +660,23 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     if (!scelto) return { stato: 'spento' }
     const voce = q.coda.voci.find((v) => v.uid === r.item)
     const quesito = voce?.domanda?.evento === r.evento ? voce.domanda.domande[r.q] : undefined
-    if (!voce || voce.stato !== 'needs_you' || !quesito?.opzioni[r.o]) {
+    const indici = quesito?.multi ? (r.os?.length ? r.os : [r.o]) : [r.o]
+    if (!voce || voce.stato !== 'needs_you' || !quesito || indici.some((o) => !quesito.opzioni[o])) {
       // La scelta può essere già partita e la voce può essere già uscita dalla coda locale (il bot non ha ancora
       // aggiornato Orca): un secondo clic non rimanda niente e dice che è già stata inviata. Vale solo se la voce
       // è ancora nel quadro di Orca, non se il suo server è spento o muto e non la si sta leggendo.
       const ancoraNelQuadro = (q.coda.scelteRecenti ?? []).some((s) => s.uid === r.item && s.evento === r.evento && s.q === r.q)
       const gia = ancoraNelQuadro ? sceltaGia(await caricaInviate(), r.item, r.evento, r.q) ?? sceltaGia(await condivise(), r.item, r.evento, r.q) : null
-      if (gia) return { stato: 'inviata', o: gia.o, quando: gia.quando, gia: true }
+      if (gia) return { stato: 'inviata', o: gia.o, ...(gia.os ? { os: gia.os } : {}), quando: gia.quando, gia: true }
       return { stato: 'cambiata', motivo: 'This question is no longer open here: nothing was sent.' }
     }
-    const chiave = chiaveScelta(voce.uid, r.evento, r.q, quesito.multi ? r.o : undefined)
+    if (!quesito.multi && (r.os?.length ?? 1) > 1) return { stato: 'errore', motivo: 'Only one option can be chosen for this question: nothing was sent.' }
+    const chiave = chiaveScelta(voce.uid, r.evento, r.q)
     const gia = (await caricaInviate())[chiave] ?? (await condivise())[chiave]
-    if (gia) return { stato: 'inviata', o: gia.o, quando: gia.quando, gia: true }
+    if (gia) return { stato: 'inviata', o: gia.o, ...(gia.os ? { os: gia.os } : {}), quando: gia.quando, gia: true }
     const volo = inVolo.get(chiave)
     if (volo) return volo
-    const invio = invia(q, imp, scelto, voce, r.q, r.o, chiave).finally(() => inVolo.delete(chiave))
+    const invio = invia(q, imp, scelto, voce, r.q, indici, chiave).finally(() => inVolo.delete(chiave))
     inVolo.set(chiave, invio)
     return invio
   }
@@ -684,7 +686,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     !server ? '' : server.via && serverLetto(letti?.via, server.via) ? server.via : null
   const dettoComputer = (server: ServerDiBot | undefined): string => (server ? `the paired server “${server.nome}”` : 'this computer')
 
-  async function invia(q: Quadro, imp: Impostazioni, scelto: BotScelte, voce: Quadro['coda']['voci'][number], qi: number, oi: number, chiave: string): Promise<EsitoScelta> {
+  async function invia(q: Quadro, imp: Impostazioni, scelto: BotScelte, voce: Quadro['coda']['voci'][number], qi: number, ois: number[], chiave: string): Promise<EsitoScelta> {
     // Chi riceve: il bot del menu, per id, o con «the bot that asked» quello della voce. Chi ha l'item: il bot della voce.
     const suo = q.bot.find((b) => b.nome === voce.bot && (b.server?.via ?? '') === (voce.server?.via ?? ''))
     const alSuo = scelto.id === DI_CHI_CHIEDE
@@ -716,7 +718,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       (item.uid === undefined || String(item.uid) === voce.uid || `${proprietario}:${item.uid}` === voce.uid) &&
       item.status === 'needs_you' &&
       String(item.question?.eventId ?? '') === voce.domanda?.evento &&
-      normaDomanda(item.question, dip.casa)?.domande[qi]?.opzioni[oi]?.etichetta === voce.domanda?.domande[qi]?.opzioni[oi]?.etichetta
+      ois.every((oi) => normaDomanda(item.question, dip.casa)?.domande[qi]?.opzioni[oi]?.etichetta === voce.domanda?.domande[qi]?.opzioni[oi]?.etichetta)
     const quando = dip.adesso()
     // L'item è del bot che riceve: il messaggio va nella chat dell'item, tranne quando quella chat è di un gruppo
     // di bot, che accetta posta solo dai suoi membri: allora nella chat Home del bot. Di un altro bot: nella sua
@@ -724,7 +726,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     // Home (`sceltaChat`) non c'è: un item in un gruppo resta nella sua chat, e se Orca lo rifiuta lo si dice.
     const suoItem = proprietario === destino.id
     const nellItem = suoItem && (Boolean(EDIZIONE.scelteAllaCoda) || !chatDiGruppo(item?.chat))
-    const m = stessa ? messaggioScelta({ numero: voce.numero, titolo: String(item.title ?? voce.titolo), quesiti: quesitiDi(item.question), q: qi, o: oi, quando, diAltro: suoItem ? undefined : voce.bot || undefined }) : null
+    const quesito = voce.domanda?.domande[qi]
+    const m = stessa ? messaggioScelta({ numero: voce.numero, titolo: String(item.title ?? voce.titolo), quesiti: quesitiDi(item.question), q: qi, o: ois[0], ...(quesito?.multi ? { os: ois } : {}), quando, diAltro: suoItem ? undefined : voce.bot || undefined }) : null
     if (!m) {
       chiedi(true)
       return { stato: 'cambiata', motivo: 'In Orca this question has changed or is closed: nothing was sent.' }
@@ -732,23 +735,23 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     // La chiave si prende un attimo prima di mandare: chi l'ha già presa, anche in un altro processo, la manda lui.
     let presa: Presa | undefined
     try {
-      presa = await registro?.prendi(chiave, { o: oi, quando })
+      presa = await registro?.prendi(chiave, { o: ois[0], ...(quesito?.multi ? { os: ois } : {}), quando })
     } catch (e) {
       return { stato: 'errore', motivo: 'Cannot write the shared choice register: ' + messaggio(e) + '. Nothing was sent.' }
     }
-    if (presa && !presa.libera) return presa.gia ? { stato: 'inviata', o: presa.gia.o, quando: presa.gia.quando, gia: true } : { stato: 'errore', motivo: presa.motivo ?? 'Nothing was sent.' }
+    if (presa && !presa.libera) return presa.gia ? { stato: 'inviata', o: presa.gia.o, ...(presa.gia.os ? { os: presa.gia.os } : {}), quando: presa.gia.quando, gia: true } : { stato: 'errore', motivo: presa.motivo ?? 'Nothing was sent.' }
     const motivo = await mandaScelta(dip, eseguibile, { bot: destino.id, numero: voce.numero, nellItem, server: delBot, ...m })
     const forse = Boolean(motivo?.endsWith(FORSE))
     if (presa?.libera) await (!motivo ? presa.partita() : forse ? presa.forse() : presa.lascia()).catch((e) => orca.log('scelte: ' + messaggio(e)))
     // Col registro condiviso una scelta che forse è partita non si rimanda: lo si dice subito, senza invitare a riprovare.
     if (motivo) return { stato: 'errore', motivo: presa && forse ? motivo.replace(FORSE, FORSE_E_BASTA) : motivo }
-    const fatta: SceltaInviata = { o: oi, quando, ...(delItem ? { server: delItem } : {}) }
+    const fatta: SceltaInviata = { o: ois[0], ...(quesito?.multi ? { os: ois } : {}), quando, ...(delItem ? { server: delItem } : {}) }
     await caricaInviate()
     if (inviate) {
       inviate = { ...inviate, [chiave]: fatta }
       await salvaInviate(inviate)
     } else daSalvare = { ...daSalvare, [chiave]: fatta }
-    orca.log(`choice sent to ${destino.nome}: item ${voce.numero}, question ${qi + 1}, option ${oi + 1}`)
+    orca.log(`choice sent to ${destino.nome}: item ${voce.numero}, question ${qi + 1}, option ${ois.map((o) => o + 1).join('+')}`)
     if (quadro) {
       const scelte = { ...(quadro.scelte ?? {}), [chiave]: fatta }
       // Subito: la voce esce dalla coda locale e dai conteggi senza aspettare il giro successivo o il bot.
@@ -758,7 +761,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     }
     // Il bot aggiornerà l'item: la coda si rilegge presto, e la carta esce quando l'ha fatto.
     chiedi(true)
-    return { stato: 'inviata', o: oi, quando }
+    return { stato: 'inviata', o: ois[0], ...(quesito?.multi ? { os: ois } : {}), quando }
   }
 
   /** Un giro alla volta: chi chiede mentre uno è in corso aspetta quello. */

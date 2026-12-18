@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.1 — 2026-12-18
+
+### Fixed
+
+- **True multi-select in the Queue.** A question that allows more than one option now renders checkable options with one **Send choice** button. The selected labels are sent together in one answer, joined with `", "` (matching Orca's native multi-select answers), stored under the question's single choice key, and the item is hidden locally as soon as that combined answer is sent. Stale clicks return the original combined choice instead of sending again; single-choice questions keep their existing behavior and storage keys.
+- **Working bots no longer show as listening.** A bot's representative Home session now prefers a working chat over an older finished agent in the same home, so a bot actively working shows **working** (or **working · N waiting on you**) in the diagram and tables instead of **listening**.
+
 ## 0.12.0 — 2026-12-17
 
 Regia 0.12.0 adds explicit click-to-clean controls for two long-lived lists, synchronizing real Orca state where the CLI allows it and keeping local dismissals honest where it does not.

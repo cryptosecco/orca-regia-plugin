@@ -2235,6 +2235,70 @@ test('choices to the bot that owns the item: one status message in the item\'s c
   assert.ok(html.includes('A choice goes to Atlas as your answer, to record on the item. Nothing is sent without your click.'))
 })
 
+test('multi-select: the queue sends one combined answer with the chosen labels joined by a comma, and hides the item at once', async () => {
+  const f = finte()
+  const item = atlasItem(f, 12)
+  item.question.ask.questions[0].multi = true
+  item.question.ask.questions[0].options = [{ label: 'Alpha' }, { label: 'Beta' }, { label: 'Gamma' }]
+  const { host, worker } = await monta(f, {}, scelto(BOTS.atlas))
+  const q = await worker.request('regia.aggiorna')
+  const voce = q.coda.voci.find((v: any) => v.uid === DODICI.item)
+  assert.equal(voce.domanda.domande[0].multi, true)
+  assert.equal(voce.domanda.domande[0].opzioni.length, 3)
+  // A single question cannot be sent as a multi answer.
+  const item14 = atlasItem(f, 14)
+  item14.question.ask.questions[0].multi = false
+  await worker.request('regia.aggiorna')
+  const singola = (await worker.request('regia.scelta', { item: `${ATLAS}:demo-14`, evento: 'ev-14', q: 0, o: 0, os: [0, 1] })) as any
+  assert.equal(singola.stato, 'errore')
+  assert.match(singola.motivo || '', /Only one option/)
+
+  const esito = (await worker.request('regia.scelta', { item: DODICI.item, evento: 'ev-12', q: 0, o: 0, os: [0, 2] })) as any
+  assert.deepEqual(esito, { stato: 'inviata', o: 0, os: [0, 2], quando: NOW })
+  assert.equal(f.invii.length, 1)
+  const righe = f.invii[0].ingresso.split('\n')
+  assert.ok(righe.includes('Choice: A · «Alpha», C · «Gamma» (chosen together: one combined answer)'), f.invii[0].ingresso)
+  assert.ok(righe.includes('Please record the owner choice on item 12: Alpha, Gamma'), f.invii[0].ingresso)
+  assert.deepEqual(host.data().storage['scelte.inviate'], { [`${ATLAS}:demo-12:ev-12:0`]: { o: 0, os: [0, 2], quando: NOW } })
+  const subito: any = await worker.request('regia.quadro')
+  assert.equal(hasQueueItem12(subito), false)
+  assert.ok(subito.coda.scelteRecenti?.some((s: any) => s.numero === 12 && s.etichetta === 'Alpha, Gamma' && s.quando === NOW))
+  // A stale second click returns the original combined answer and sends nothing more.
+  assert.deepEqual(await worker.request('regia.scelta', { item: DODICI.item, evento: 'ev-12', q: 0, o: 1, os: [1] }), { stato: 'inviata', o: 0, os: [0, 2], quando: NOW, gia: true })
+  assert.equal(f.invii.length, 1)
+  // The panel shows the checkable options and one Send choice button; the combined answer is written with commas.
+  const V = await import('../panel/viste.js')
+  const html = V.coda({ ...q, scelte: undefined }, NOW, { selezioni: { [`${ATLAS}:demo-12:ev-12:0`]: [0, 2] } })
+  const tasti: string[] = html.match(/<button type="button" class="scelta multi[^>]*>/g) ?? []
+  assert.ok(tasti.length >= 3)
+  assert.ok(tasti[0].includes('aria-pressed="true"') && tasti[1].includes('aria-pressed="false"') && tasti[2].includes('aria-pressed="true"'))
+  assert.ok(tasti.every((t) => !t.includes('data-apri=')))
+  const invia = /<button type="button" class="invia-multi"[^>]*>/.exec(html)?.[0] ?? ''
+  assert.ok(invia.includes('data-invia-multi="1"') && !invia.includes('disabled') && !invia.includes('data-apri='), invia)
+  assert.ok(html.includes('You can pick more than one: they go to Atlas together in one answer.'))
+  assert.equal(V.testoRisposta(voce, 0, 0, [0, 2]), 'Item 12: Alpha, Gamma')
+})
+
+test('a bot whose newest home chat is working shows working even when an older home agent is done', async () => {
+  const c = demoCli(NOW) as any
+  const casa = c['worktree ps --limit 300'].worktrees.find((w: any) => w.repo === 'Bots' && w.bot === 'Atlas')
+  assert.ok(casa)
+  casa.agents = [
+    { address: 'orca_session_id:old', state: 'done', agentType: 'omp', conversationName: 'Old', stateStartedAt: NOW - 60_000 },
+    { address: 'orca_session_id:chat-atlas', state: 'working', agentType: 'codex', conversationName: 'Home', stateStartedAt: NOW - 5_000, activity: { listed: true, status: 'working', title: 'Home' } }
+  ]
+  const perBot: Record<string, any> = {}
+  for (const b of Object.values(BOTS)) perBot[b.id] = { item: c[`bot item list --bot ${b.id}`], lavori: c[`bot work list --bot ${b.id}`], chat: c[`bot chats --bot ${b.id}`] }
+  const q = componi({ adesso: NOW, cli: { parte: normaCli({ bots: c['bot list'].bots, perBot, schede: c['worktree ps --limit 300'].worktrees, automazioni: c['automations list'].automations, posta: c['orchestration inbox --limit 40 --full'].messages }, HOME), quando: NOW, errore: null }, motore: { parte: null, errore: null }, motoreSpento: true, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: NEUTRE })
+  const atlas = q.bot.find((b) => b.nome === 'Atlas')!
+  assert.equal(atlas.sessione?.stato, 'al lavoro')
+  const V = await import('../panel/viste.js')
+  const fl = V.flusso(q, NOW)
+  const nodo = fl.bot.find((b: any) => b.nome === 'Atlas') || fl.orchestratore
+  assert.ok(nodo && nodo.nome === 'Atlas')
+  assert.equal(nodo.stato[2], 'working')
+})
+
 test('choices to a bot that does not own the item: its Home chat, with the owner named', async () => {
   const f = finte()
   const { worker } = await monta(f, {}, scelto(BOTS.atlas))

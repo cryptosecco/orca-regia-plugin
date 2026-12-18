@@ -56,8 +56,8 @@ export type Quesito = {
   multi: boolean
 }
 
-/** Una scelta mandata con un clic al bot scelto nel menu «Send choices to»: quale opzione, e quando; `server`: l'item è di quel server abbinato. */
-export type SceltaInviata = { o: number; quando: number; server?: string }
+/** Una scelta mandata con un clic al bot scelto nel menu «Send choices to»: quale opzione (o quali, se la domanda ne vuole più d'una), e quando; `server`: l'item è di quel server abbinato. */
+export type SceltaInviata = { o: number; os?: number[]; quando: number; server?: string }
 
 /**
  * Il server abbinato su cui vive un bot. `via`: come lo si chiede (`--environment`); null: Orca lo nomina in un modo che
@@ -69,8 +69,8 @@ export type ServerNelQuadro = { via: string; nome: string; letto: boolean; ok: b
 /** La scelta del menu «Paired servers», com'è nello storage del plugin: `*` (tutti) o un server. Senza: spento. */
 export type ServerScelto = { via: string; nome: string }
 
-/** Cosa chiede il pannello al worker quando si preme un'opzione: solo la voce, l'evento della domanda e due numeri. */
-export type RichiestaScelta = { item: string; evento: string; q: number; o: number }
+/** Cosa chiede il pannello al worker quando si preme un'opzione: solo la voce, l'evento della domanda e i numeri delle opzioni. */
+export type RichiestaScelta = { item: string; evento: string; q: number; o: number; os?: number[] }
 
 /**
  * Com'è andata: `inviata` (anche quando era già partita prima: allora `gia`), `cambiata` (la domanda non è
@@ -82,7 +82,7 @@ export type RichiestaScelta = { item: string; evento: string; q: number; o: numb
 export type BotScelte = { id: string; nome: string }
 
 export type EsitoScelta =
-  | { stato: 'inviata'; o: number; quando: number; gia?: boolean }
+  | { stato: 'inviata'; o: number; os?: number[]; quando: number; gia?: boolean }
   | { stato: 'cambiata'; motivo: string }
   | { stato: 'spento' }
   | { stato: 'errore'; motivo: string }
