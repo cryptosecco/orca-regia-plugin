@@ -6,7 +6,7 @@
 // `orchestration reply` o `orchestration send`.
 import { hashText } from './revisione'
 
-export const PLUGIN_VERSION = '0.12.0'
+export const PLUGIN_VERSION = '0.13.0'
 export const SUPPORTED_SCHEMA_VERSION = 1
 export const PLUGIN_ENGINES = '>=1.4.299'
 export const MIN_ORCA_VERSION = '1.4.299'

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "regia",
   "name": "Regia",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "A control room for your Orca bots: what waits on you, the queue, who works on what and how work flows from bots to pull requests, plus a three-state Review board for conversations, a Runs & tickets view with queue scanning and Doctor checks, and Usage / Context Insights built from Orca session history and local Codex/Claude logs opened on demand. An optional state file adds context window use. Read-only unless you click a specific action: a queue choice, a reply, confirming a card, asking a Run's Router to reassess, cleaning finished agents a bot spawned (releasing supervised workers or closing terminal panes in Orca; chat tabs are hidden in Regia only), or hiding or cleaning unbound mail. Cleaning unbound mail in Orca uses the global orchestration reset (--messages) after explicit confirmation. Paired Orca servers stay off until you turn them on.",
   "author": {
     "name": "cryptosecco"
