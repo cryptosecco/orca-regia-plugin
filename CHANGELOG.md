@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.2 — 2026-12-18
+
+### Fixed
+
+- **Usage fills request, cache and tool metrics from local logs.** For local Codex and Claude sessions, the worker now enriches host summaries in the background from local rollouts (up to 60 recent sessions, four at a time, cached by session modification time, changes posted every four sessions). This populates requests, tool calls, cache hit rate and daily buckets without opening a session detail. Cost remains `—` until input/output USD per million rates are set.
+
 ## 0.13.1 — 2026-12-18
 
 ### Fixed

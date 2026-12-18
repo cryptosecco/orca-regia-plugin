@@ -157,9 +157,19 @@ test('Usage worker: missing history API degrades without throwing; local session
 
   const file = `/home/demo/.codex/sessions/${dayPath(NOW)}/rollout-2026-06-10-${UUID_A}.jsonl`
   const s = setup({ files: { [file]: codexLog(UUID_A) } })
-  // No file is read merely by asking for the overview.
-  await s.worker.quadro({ forza: true })
-  assert.equal(s.reads.length, 0)
+  // The host summary arrives first; local logs are read in the background and merged into the overview.
+  const first = await s.worker.quadro({ forza: true })
+  assert.ok(first.sessions.length > 0)
+  let merged = await s.worker.quadro()
+  for (let i = 0; i < 200 && merged.sessions.find((x) => x.sessionId === UUID_A)?.requests === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    merged = await s.worker.quadro()
+  }
+  const enriched = merged.sessions.find((x) => x.sessionId === UUID_A)
+  assert.equal(enriched?.requests, 1)
+  assert.equal(enriched?.cacheHitRate, 0.4)
+  assert.ok((enriched?.tools ?? 0) >= 0)
+  assert.ok(s.reads.some((r) => !r.head))
   const ok = await s.worker.sessione({ sessionId: UUID_A, agent: 'codex', createdAt: NOW, updatedAt: NOW, hostId: 'local' })
   assert.equal(ok.ok, true)
   assert.equal(ok.session?.sessionId, UUID_A)

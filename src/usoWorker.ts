@@ -1,13 +1,14 @@
 // Lato worker di Usage / Context Insights. Legge i riepiloghi delle sessioni dal host Orca con
 // `agent.listSessions` (capability `history:read`, host API >= 1.9, guardata con `host.has`) e li tiene in
-// cache per 15 secondi; gli altri workspace si scansionano a lotti solo se la lista è troncata. I log locali
-// si aprono esclusivamente su richiesta esplicita (`regia.uso.sessione` o `regia.uso.match`), senza tenerne
-// il dettaglio fra una richiesta e l'altra. Nessuna rete, nessuna chiamata a modelli.
+// cache per 15 secondi; gli altri workspace si scansionano a lotti solo se la lista è troncata. Le sessioni
+// locali vengono arricchite in sottofondo con i riepiloghi dei log Codex/Claude, senza bloccare il primo
+// quadro; il dettaglio completo resta su richiesta esplicita (`regia.uso.sessione`). Nessuna rete, nessuna
+// chiamata a modelli.
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Dipendenze } from './fonti'
 import { CHIAVI_USO, impostazioniUsoDa, type ImpostazioniUso } from './opzioni'
 import type { UsoHistoryInfo, UsoMatchRequest, UsoMatchResponse, UsoQuadro, UsoSessionRequest, UsoSessionResponse, UsoWorkspaceOption } from './protocol'
-import { USO_HISTORY_CACHE_MS, USO_HISTORY_LIMIT, createHistorySession, mergeUsageSessions, ratesFrom, type HostSession, type UsageSession } from './uso'
+import { USO_HISTORY_CACHE_MS, USO_HISTORY_LIMIT, createHistorySession, createLocalUsageSession, mergeUsageSessions, ratesFrom, type HostSession, type UsageSession } from './uso'
 import { matchCodexFolders, readLocalSession, type LogFileDeps } from './usoLog'
 
 export interface DipUso {
@@ -43,6 +44,15 @@ const WS_CACHE_MS = 60_000
 const MAX_BATCH_WORKSPACES = 30
 const MAX_TOTAL_SESSIONS = 1600
 const WORKSPACE_BATCH = 4
+const AUTO_LOCAL_LIMIT = 60
+const AUTO_LOCAL_BATCH = 4
+const AUTO_LOCAL_RETRY_MS = 60_000
+
+type AutoLocalEntry = {
+  aggiornato: number
+  letto: number
+  sessione: UsageSession | null
+}
 
 function msg(e: unknown): string {
   return String((e as Error)?.message ?? e).slice(0, 200)
@@ -105,6 +115,11 @@ export function creaUsoWorker(d: DipUso): UsoWorker {
   let wsCache: { at: number; list: UsoWorkspaceOption[] } | null = null
   let timerEvento: ReturnType<typeof setTimeout> | null = null
   let fermo = false
+  const autoLocali = new Map<string, AutoLocalEntry>()
+  let autoTasso = ''
+  let autoImpostazioni: ImpostazioniUso | null = null
+  let autoInCorso = false
+  let autoRipeti = false
 
   const hasHistory = (): boolean => {
     try {
@@ -263,8 +278,13 @@ export function creaUsoWorker(d: DipUso): UsoWorker {
     const wsName = new Map(cache.workspaces.map((w) => [w.id, w.name]))
     const hostLabel = (hostId: string): string => (hostId === 'local' || !hostId ? 'This computer' : hostId)
     const history: UsageSession[] = cache.sessions.map((h) => createHistorySession(h, h.workspaceId ? wsName.get(h.workspaceId) || '' : '', hostLabel(h.hostId)))
-    // I dettagli locali si uniscono nel pannello, dove restano solo finché la vista è aperta.
-    const sessions = mergeUsageSessions(history, [])
+    const local: UsageSession[] = []
+    for (const h of cache.sessions) {
+      if (h.hostId && h.hostId !== 'local') continue
+      const entry = autoLocali.get(`${h.hostId || 'local'}::${h.sessionId}`)
+      if (entry?.sessione) local.push(entry.sessione)
+    }
+    const sessions = mergeUsageSessions(history, local)
     return {
       quando: dip.adesso(),
       sessions,
@@ -276,6 +296,91 @@ export function creaUsoWorker(d: DipUso): UsoWorker {
     }
   }
 
+  function avvisaCambiato(quando: number): void {
+    if (fermo) return
+    try {
+      orca.panels.post('regia.uso.cambiato', { quando })
+    } catch {
+      // Un worker senza pannello non ha nessuno da avvisare.
+    }
+    d.onCambiato?.(quando)
+  }
+
+  function avviaAutoLocali(cache: HistoryCache, settings: ImpostazioniUso, forza: boolean): void {
+    if (fermo) return
+    autoImpostazioni = settings
+    const chiave = `${settings.tariffaInput}:${settings.tariffaOutput}`
+    if (chiave !== autoTasso) {
+      autoTasso = chiave
+      autoLocali.clear()
+    }
+    const now = dip.adesso()
+    const target = cache.sessions
+      .filter((h) => (!h.hostId || h.hostId === 'local') && (!h.agent || /codex|openai|claude|anthropic/i.test(h.agent)))
+      .sort((a, b) => Number(b.running) - Number(a.running) || b.updatedAt - a.updatedAt)
+      .slice(0, AUTO_LOCAL_LIMIT)
+      .filter((h) => {
+        const key = `${h.hostId || 'local'}::${h.sessionId}`
+        const prev = autoLocali.get(key)
+        if (!prev) return true
+        if (prev.aggiornato === h.updatedAt) return false
+        return forza || now - prev.letto >= AUTO_LOCAL_RETRY_MS
+      })
+    if (!target.length) return
+    if (autoInCorso) {
+      autoRipeti = true
+      return
+    }
+    autoInCorso = true
+    const rates = ratesFrom(settings)
+    const tassoJob = autoTasso
+    void (async () => {
+      let done = 0
+      try {
+        for (const h of target) {
+          if (fermo) break
+          if (autoTasso !== tassoJob) {
+            autoRipeti = true
+            break
+          }
+          const key = `${h.hostId || 'local'}::${h.sessionId}`
+          let sessione: UsageSession | null = null
+          try {
+            const result = await readLocalSession({
+              deps: fileDeps(dip),
+              sessionId: h.sessionId,
+              agent: h.agent,
+              createdAt: h.createdAt,
+              updatedAt: h.updatedAt,
+              rates,
+              now: dip.adesso()
+            })
+            if (result.ok && result.session) {
+              sessione = createLocalUsageSession(result.session, { hostId: 'local', hostLabel: 'This computer' })
+            }
+          } catch (e) {
+            orca.log('uso locale: ' + msg(e))
+          }
+          if (autoTasso !== tassoJob) {
+            autoRipeti = true
+            break
+          }
+          autoLocali.set(key, { aggiornato: h.updatedAt, letto: dip.adesso(), sessione })
+          done += 1
+          if (done % AUTO_LOCAL_BATCH === 0) avvisaCambiato(dip.adesso())
+        }
+        if (done % AUTO_LOCAL_BATCH !== 0) avvisaCambiato(dip.adesso())
+      } finally {
+        autoInCorso = false
+        if (autoRipeti && !fermo) {
+          autoRipeti = false
+          const next = historyCache
+          if (next) avviaAutoLocali(next, autoImpostazioni ?? settings, forza)
+        }
+      }
+    })()
+  }
+
   async function refresh(force: boolean, settings: ImpostazioniUso): Promise<UsoQuadro> {
     if (inFlight) return inFlight
     const run = (async () => {
@@ -283,14 +388,8 @@ export function creaUsoWorker(d: DipUso): UsoWorker {
       historyCache = fetched.data
       const q = buildQuadro(fetched.data, settings, false)
       lastQuadro = q
-      if (!fermo) {
-        try {
-          orca.panels.post('regia.uso.cambiato', { quando: q.quando })
-        } catch {
-          // Un worker senza pannello non ha nessuno da avvisare.
-        }
-        d.onCambiato?.(q.quando)
-      }
+      avviaAutoLocali(fetched.data, settings, force)
+      avvisaCambiato(q.quando)
       return q
     })()
     inFlight = run
@@ -308,6 +407,7 @@ export function creaUsoWorker(d: DipUso): UsoWorker {
     if (!historyCache) return refresh(false, settings)
     const age = dip.adesso() - historyCache.at
     if (age < USO_HISTORY_CACHE_MS) {
+      avviaAutoLocali(historyCache, settings, false)
       const q = buildQuadro(historyCache, settings, false)
       lastQuadro = q
       return q
