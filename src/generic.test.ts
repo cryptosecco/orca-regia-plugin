@@ -2666,24 +2666,26 @@ test('with platform and model hidden in [ prefs ], no worker-show is launched; s
   assert.deepEqual([...mostrati(f.lanci)].sort(), [...DISPATCH_DEMO].sort())
 })
 
-test('on Windows, leggiPfp and leggiRegistro accept backslash realpaths while still rejecting symlinks outside the folder', async () => {
+test('leggiPfp and leggiRegistro treat backslashes as separators only on Windows', async () => {
   const png = new Uint8Array(33)
   png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
   png[25] = 6 // RGBA
   const f = finte()
-  f.dip.casa = 'C:\\Users\\alice'
+  const windows = process.platform === 'win32'
+  const radice = windows ? 'C:\\Users\\alice' : '/x/a\\b'
   f.dip.stato = async () => ({ file: true, byte: png.length, modificato: 100 })
   f.dip.leggiByte = async () => png
   f.dip.vero = async (p) => {
-    if (p.includes('/escape/')) return 'C:\\Users\\alice\\outside\\avatar.png'
-    return p.replace(/\//g, '\\')
+    if (p.endsWith('/registri')) return p
+    if (p.includes('/escape/')) return radice + '/outside/avatar.png'
+    return windows ? p.replace(/\//g, '\\') : p.replace(/\\/g, '/')
   }
-  const ok = await leggiPfp(f.dip, 'C:\\Users\\alice\\.orca\\bots', 'echo', 'upload:abc')
-  assert.ok(ok && ok.url.startsWith('data:image/png;base64,'))
-  const escaped = await leggiPfp(f.dip, 'C:\\Users\\alice\\.orca\\bots', 'escape', 'upload:abc')
-  assert.equal(escaped, null)
+  const foto = await leggiPfp(f.dip, radice, 'echo', 'upload:abc')
+  if (windows) assert.ok(foto && foto.url.startsWith('data:image/png;base64,'))
+  else assert.equal(foto, null)
+  assert.equal(await leggiPfp(f.dip, radice, 'escape', 'upload:abc'), null)
 
   f.dip.leggiByte = async () => new TextEncoder().encode('log line\n')
-  const log = await leggiRegistro(f.dip, 'run1.log', '~/orca/sandbox')
-  assert.equal(log, 'log line\n')
+  const log = await leggiRegistro(f.dip, 'run1.log', radice)
+  assert.equal(log, windows ? 'log line\n' : null)
 })

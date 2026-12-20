@@ -885,6 +885,11 @@ export function tipoImmagine(nome: string, b: Uint8Array): { mime: string; inter
   return null
 }
 
+const stessoPercorso = (a: string, b: string): boolean =>
+  process.platform === 'win32'
+    ? a.replace(/\\/g, '/') === b.replace(/\\/g, '/')
+    : a === b
+
 /**
  * L'immagine di un bot che in Orca ha un avatar caricato: `avatar.png` nella sua casa e, solo se manca o
  * non è buono, pfp.png, pfp.svg, pfp.jpg. Vale il primo che è un file normale, non vuoto, fino a 1 MB, e
@@ -894,8 +899,6 @@ export function tipoImmagine(nome: string, b: Uint8Array): { mime: string; inter
  * foto ricaricata in Orca si rilegge sempre, anche se il file avesse la stessa misura e la stessa data.
  * `prima` è la foto letta al giro prima: se né l'id né il file sono cambiati non viene riletta.
  */
-const stessoPercorso = (a: string, b: string): boolean => a.replace(/\\/g, '/') === b.replace(/\\/g, '/')
-
 export async function leggiPfp(dip: Dipendenze, radiceVera: string, casa: string, chiave = '', prima: FotoSua | null = null): Promise<FotoSua | null> {
   if (!NOME_CASA.test(casa)) return null
   for (const nome of NOMI_PFP) {
