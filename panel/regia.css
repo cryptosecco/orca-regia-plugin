@@ -165,6 +165,11 @@ button { background: none; border: 0; padding: 0; cursor: pointer; text-align: i
 .su-server svg, svg.su-server { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: square; stroke-linejoin: miter; overflow: visible; }
 .su-server svg { display: block; width: 100%; height: 100%; }
 svg.su-server { color: var(--c, var(--menta2)); }
+/* Il server di un bot scritto accanto al nome: quando il posto manca si accorcia lui, fino a lasciare solo il segno, e poi il nome. */
+.con-srv { display: flex; align-items: baseline; gap: 0.6em; min-width: 0; }
+.con-srv > .taglia { flex: none; max-width: calc(100% - 1.7em); }
+.srv { display: inline-flex; align-items: baseline; flex: 0 1 auto; min-width: 1em; font-size: 0.82em; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--tenue); }
+.nodo .srv-nome, .avatar .srv-nome { fill: var(--tenue); }
 .avatar .srv-m > rect { fill: var(--sup); stroke: var(--c, var(--menta2)); stroke-width: 1; }
 .stat .non-agg { justify-self: start; border: 1px dashed var(--rosso); padding: 0 6px; margin-bottom: 2px; }
 .stat.vecchia .v, .stat.vecchia .barra-v, .stat.vecchia .seg { opacity: 0.55; }
@@ -286,6 +291,9 @@ h2 small.num { margin-left: auto; color: var(--testo); font-weight: 600; font-si
 .stat .ctx .barra-v { flex: 1; min-width: 24px; align-self: center; }
 .stat .ctx.vuota .k { flex: 1; }
 .stat .ctx.vuota .k::after { display: block; }
+/* L'etichetta dell'account è lunga: dove non ci sta col valore, il valore va a capo, a destra. */
+.stat .di-conto { flex-wrap: wrap; row-gap: 0; }
+.stat .di-conto .v { max-width: 100%; margin-left: auto; }
 .seg { color: var(--spento); letter-spacing: 1px; }
 .seg b { color: var(--menta); font-weight: 400; }
 .conto { color: var(--menta); }
@@ -664,6 +672,11 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .carta.ferma .stat .r:not(.ctx)::before { content: "·"; color: var(--spento); width: var(--sep); text-align: center; flex: none; }
 .carta.ferma .stat .ctx, .carta.ferma .stat .mancanti { padding-left: var(--sep); }
 .carta.ferma .stat .v { color: var(--tenue); }
+.carta.ferma .stat .di-conto { flex: 0 1 auto; }
+/* Il punto prende il suo posto anche quando il perché occupa tutta la riga: se no l'inizio finisce nel ritaglio. */
+.carta.ferma .stat .di-conto .v { max-width: calc(100% - var(--sep)); }
+.carta.ferma .stat .di-conto .k { display: inline; flex: none; margin-right: 6px; }
+.carta.ferma .stat .di-conto .k::after { display: none; }
 .carta.ferma .stat .cache .v::before { content: "cache "; }
 .carta.ferma .stat .sub .v::before { content: "↳ sub "; }
 .carta.ferma .stat .ctx { order: 9; flex: 1 0 100%; gap: 8px; margin-top: 2px; }
@@ -1115,7 +1128,7 @@ button.fin:hover { background: var(--pan2); }
 .fin .pfp { --lato: 18px; }
 .fin-n { color: var(--testo); font-weight: 600; }
 .fin-p { text-align: right; color: var(--k); font-weight: 700; }
-.fin.k-ok .fin-p { color: var(--testo); font-weight: 600; }
+.fin.k-ok .fin-p, .fin.ignota .fin-p { color: var(--testo); font-weight: 600; }
 .fin-s { font-size: 10.5px; }
 .fin.in-ciclo .fin-s { color: var(--testo2); }
 .fin.vecchio .barra-f, .fin.vecchio .fin-p { opacity: 0.55; }

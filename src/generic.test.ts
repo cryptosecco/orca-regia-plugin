@@ -203,7 +203,7 @@ function finte(file: Record<string, string> = {}, sandbox?: Record<string, strin
     stato: async (percorso) => {
       const s = nelSb(percorso)
       if (s === undefined) throw new Error('ENOENT')
-      return { file: true, byte: new TextEncoder().encode(s).length, modificato: NOW }
+      return { file: true, byte: new TextEncoder().encode(s).length, modificato: NOW, nodo: '', impronta: s }
     },
     vero: async (percorso) => percorso,
     leggiByte: async (percorso) => {
@@ -215,6 +215,9 @@ function finte(file: Record<string, string> = {}, sandbox?: Record<string, strin
     dopo: (ms, fn) => {
       timer.push({ ms, fn })
       return { annulla() {} }
+    },
+    leggiFondo: async (percorso) => {
+      throw new Error('ENOENT: ' + percorso)
     },
     osserva: (cartella) => {
       guardati.push(cartella)
@@ -263,6 +266,8 @@ test('the CLI is launched with an environment that has APPDATA on Windows, where
   assert.equal(envPerLaCli({ APPDATA: 'D:\\altro' }, 'C:\\Users\\demo', 'win32').APPDATA, 'D:\\altro')
   // Anywhere else nothing changes.
   assert.deepEqual(envPerLaCli({ PATH: '/usr/bin' }, '/home/demo', 'linux'), { PATH: '/usr/bin' })
+  // Except what would send the command to another computer; on Windows a name counts however it is written.
+  assert.deepEqual(envPerLaCli({ PATH: '/usr/bin', ORCA_ENVIRONMENT: 'hub', ORCA_PAIRING_CODE: 'x', ORCA_REMOTE_PAIRING: 'x', Orca_Environment: 'hub', ORCA_ENVIRONMENT_NOTE: 'kept' }, '/home/demo', 'linux'), { PATH: '/usr/bin', ORCA_ENVIRONMENT_NOTE: 'kept' })
 })
 
 test('on Windows the CLI is looked for by its full path, because the worker runs inside the app folder', () => {
@@ -988,7 +993,7 @@ test('a bot\'s mascot is read from the Orca app on this machine, and only a plai
     stato: async (p) => {
       const b = nomi[p.slice(assets.length + 1)]
       if (!b) throw new Error('ENOENT')
-      return { file: !collegamento, byte: b.length, modificato: 5 }
+      return { file: !collegamento, byte: b.length, modificato: 5, nodo: '', impronta: '5' }
     },
     leggiByte: async (p) => nomi[p.slice(assets.length + 1)]
   })
@@ -1536,6 +1541,8 @@ test('a click on something of a server opens it on that server, or opens nothing
   assert.deepEqual([fermo.sessione, fermo.casaPercorso], [null, undefined])
   const alBot = V.chatDi(fermo)
   assert.deepEqual(alBot, { percorso: null, terminale: null, server: 'hub', bot: QUILL })
+  // Its server is written on its tiles also with that server off.
+  for (const h of [V.panoramica(spento, NOW, {}), V.tabelle(spento, NOW, {})]) assert.match(h, /srv-nome[^>]*>hub</)
   assert.ok(V.panoramica(spento, NOW, {}).includes(`&quot;server&quot;:&quot;hub&quot;,&quot;bot&quot;:&quot;${QUILL}&quot;`))
   const prima = f.lanci.filter((a) => a.includes('--environment')).length
   assert.deepEqual(await d.worker.request('regia.apri', alBot), { aperto: true, come: 'scheda' })
@@ -1566,6 +1573,40 @@ test('the mark of a paired server sits next to every bot and agent that lives on
   f.stato.senzaBot = true
   const senza = await checked(worker).request('regia.aggiorna')
   for (const html of [V.panoramica(senza, NOW, {}), V.tabelle(senza, NOW, {})]) assert.equal(segni(html), 0)
+})
+
+test('every tile of a bot on a paired server has the server\'s name in writing, once for a screen reader, and no local bot does', async () => {
+  const V = await import('../panel/viste.js'), G = await import('../panel/gerarchia.js')
+  const lungo = 'a-very-long-server-name <b>'
+  const sul = (nome: string, q = quadro()): any => {
+    // The avatar says only how the server is asked for (`via`); its name is the bot's.
+    const b = q.bot.find((x: any) => x.nome === 'Nova')! as any
+    b.server = { nome, via: 'env-7' }
+    for (const p of q.progetti) for (const a of p.agenti as any[]) if (a.bot && a.nome === 'Nova') Object.assign(a, { server: 'env-7', stato: 'al lavoro' })
+    return q
+  }
+  const viste = (q: any): Record<string, string> => ({ diagramma: V.panoramica(q, NOW, {}), albero: V.panoramica({ ...q, gerarchia: G.presetTreLivelli(q) }, NOW, {}), schede: V.tabelle(q, NOW, {}), mappa: V.ufficio(q, NOW, {}), elenco: V.ufficio(q, NOW, { lista: true }), coda: V.coda(q, NOW, {}), gerarchia: G.gerarchia(q, NOW, {}) })
+  const scritte = (h: string): string[] => [...h.matchAll(/<(span|text) class="[^"]*srv-nome[^"]*"[^>]*>([^<]*)</g)].map((m) => m[2])
+  for (const [dove, h] of Object.entries(viste(sul('Coder-EC2')))) {
+    assert.ok(scritte(h).length >= 1 && scritte(h).every((t) => t === 'Coder-EC2'), dove)
+    // The mark or the tile says it: the written name is hidden from a screen reader.
+    for (const [tag] of h.matchAll(/<(?:span|text) class="[^"]*srv-nome[^"]*"[^>]*>/g)) assert.ok(tag.includes('aria-hidden="true"'), dove)
+    assert.ok(/aria-label="[^"]*On the paired server Coder-EC2/.test(h), dove)
+    assert.ok(!h.includes('env-7<'), dove)
+  }
+  // A long name: escaped, cut in the drawings, whole on hover.
+  for (const [dove, h] of Object.entries(viste(sul(lungo)))) {
+    assert.ok(!h.includes(lungo) && h.includes('a-very-long-server-name &lt;b&gt;'), dove)
+    if (dove === 'mappa') assert.ok(scritte(h).every((t) => t.endsWith('…') && t.length <= 9))
+  }
+  for (const [dove, h] of Object.entries(viste(quadro()))) assert.deepEqual(scritte(h), [], dove)
+  // The bot that holds the queue, at the centre of the diagram.
+  const centro = quadro({ codaBot: 'Nova' })
+  assert.equal(centro.coda.bot, 'Nova')
+  assert.ok(scritte(V.panoramica(sul('Coder-EC2', centro), NOW, {})).length >= 2)
+  // «Nova (Coder-EC2)», as Orca tells two bots with one name apart: the server is not written twice.
+  assert.ok(V.nomeConServer({ nome: 'Nova (Coder-EC2)', server: { nome: 'Coder-EC2' } }, 'nome').startsWith('<span class="nome con-srv"><span class="taglia">Nova</span>'))
+  assert.equal(V.nomeConServer({ nome: 'Nova' }, 'nome'), '<span class="nome taglia">Nova</span>')
 })
 
 test('a bot whose uploaded picture cannot be read shows its initials, not a random drawing', async () => {
@@ -2118,6 +2159,15 @@ test('with a state file: an agent that touched a bot\'s files from a project sta
   // One avatar, working (the working chat counts more than an old one in error), with the sub-agents of all its sessions.
   assert.deepEqual(q.progetti.flatMap((p) => p.agenti.filter((a) => a.bot)).map((a) => [a.nome, a.stato, a.subAttivi, a.subConclusi]), [['Bot1', 'al lavoro', 1, 3]])
   assert.equal(q.conteggi.agenti, 2)
+  // It shows "Chat 2" and nobody knows its id: a click must not open the Home Chat instead. Showing the Home, it may.
+  const mostra = (x: typeof q) => x.progetti.flatMap((p) => p.agenti).find((a) => a.bot)!
+  assert.equal(mostra(q).nonHome, true)
+  // The same when the file gives that chat a terminal.
+  state.progetti[1].agenti[1] = s('Chat 2', '~/.orca/bots/bot1', 'al lavoro', [], 'term_x2')
+  const conTerminale = mostra(componi({ adesso: NOW, cli: { parte: null, quando: null, errore: 'no CLI' }, motore: { parte: normaMotore(state, known, HOME), errore: null }, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: NEUTRE }))
+  assert.deepEqual([conTerminale.terminale, conTerminale.nonHome], ['term_x2', true])
+  state.progetti[1].agenti = [s('Home', '~/.orca/bots/bot1', 'al lavoro'), s('Chat 3', '~/.orca/bots/bot1', 'errore')]
+  assert.equal('nonHome' in mostra(componi({ adesso: NOW, cli: { parte: null, quando: null, errore: 'no CLI' }, motore: { parte: normaMotore(state, known, HOME), errore: null }, api: { workspaces: null }, botInArrivo: [], casa: HOME, opzioni: NEUTRE })), false)
 })
 
 // ---------- the queue's options are buttons; a click sends a choice only to a bot the person picked ----------
@@ -2128,13 +2178,13 @@ const DODICI = { item: `${ATLAS}:demo-12`, evento: 'ev-12', q: 0, o: 1 }
 /** The «Send choices to» menu set to a bot, as the plugin's storage keeps it. */
 const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id, nome: b.name } })
 
-test('the manifest adds nothing to what 0.8.4 contributed: same capabilities, execution, settings, commands, panels, events', async () => {
+test('the manifest adds one capability to what 0.8.4 contributed, the session history of the Chats view: same execution, settings, commands, panels, events', async () => {
   // The bot that receives choices is picked in the panel and kept in the plugin's storage, not in a setting:
   // a new setting would count as more access, and Orca would ask everyone to approve the update again.
   const { readFileSync } = await import('node:fs')
   const m = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
   assert.equal(m.execution, 'trusted-worker')
-  assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
+  assert.deepEqual(m.capabilities.map((c: { kind: string }) => c.kind).sort(), ['agent:read', 'history:read', 'notifications:show', 'settings:own', 'storage:own', 'workspace:read', 'workspace:write'])
   assert.deepEqual(m.contributes.settings.map((x: { key: string }) => x.key), ['queueBot', 'titleFormat', 'laneOrder', 'animations', 'notifications', 'refreshSeconds', 'expectedBots', 'stateFile', 'orcaCli'])
   assert.deepEqual(Object.keys(m.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
 })
@@ -2391,7 +2441,9 @@ test('an item that mentions a Create bot card gets a callout whose button opens 
   for (const classe of ['cb-apri', 'va collega']) {
     const tutti = bersagli(html, classe)
     assert.ok(tutti.length > 0, classe)
-    for (const b of tutti) assert.deepEqual(b, atlas)
+    // The chat the item came from; the bot's home stays in the target, as the way out if Orca cannot open that chat.
+    for (const b of tutti) assert.deepEqual({ ...b, chat: '' }, { ...atlas, chat: '' })
+    assert.deepEqual([...new Set(tutti.map((b: any) => b.chat))].filter((c: any) => !/^demo-chat-\d+$/.test(c)), [])
   }
 })
 
@@ -2418,13 +2470,12 @@ test('the callout of a bot whose home is not known says it goes to the bot\'s ca
   const suServer = V.coda(q, NOW, {})
   assert.ok(suServer.includes('class="cb-apri" data-apri="{&quot;percorso&quot;:null,&quot;terminale&quot;:null,&quot;server&quot;:&quot;hub&quot;,&quot;bot&quot;:&quot;bot-atlas&quot;,&quot;chat&quot;:&quot;demo-chat-3&quot;}" data-ripiego="bot:Atlas"'), suServer)
   assert.ok(suServer.includes('Open Atlas in Orca'))
-  // On this computer there is nowhere to go but the bot's card.
+  // On this computer the chat the item came from is enough to open it.
   for (const b of q.bot as any[]) delete b.server
-  for (const v of q.coda.voci as any[]) {
-    delete v.server
-    // And with no chat id either (an Orca that does not give one): nothing to open in Orca.
-    delete v.chat
-  }
+  for (const v of q.coda.voci as any[]) delete v.server
+  assert.deepEqual(bersagli(V.coda(q, NOW, {}), 'cb-apri')[0], { percorso: null, terminale: null, bot: 'bot-atlas', chat: 'demo-chat-3' })
+  // Without that chat there is nowhere to go but the bot's card.
+  for (const v of q.coda.voci as any[]) delete v.chat
   const html = V.coda(q, NOW, {})
   assert.ok(html.includes('class="crea-bot"'))
   assert.ok(html.includes('<button type="button" class="cb-apri" data-vai="bot:Atlas"'), html)
@@ -2488,6 +2539,19 @@ test('a chat link runs `bot chats open` with the chat and the bot, both validate
   assert.deepEqual(await prova('refused'), { aperta: false, motivo: 'Atlas has no chat x' })
   assert.deepEqual(await prova('slow'), { aperta: false, motivo: 'Orca did not answer in time' })
   assert.deepEqual(await prova('missing'), { aperta: false, motivo: 'spawn orca ENOENT' })
+})
+
+test('a chat counts as opened only when the answer names that very chat, with or without Orca\'s prefixes', async () => {
+  const { apriChat } = await import('./fonti')
+  const CHAT = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+  const f = finte()
+  const prova = (chat: string, chatId: unknown) => apriChat({ ...f.dip, lancia: async () => JSON.stringify({ ok: true, result: { chatId, focused: true } }) }, 'orca', { bot: ATLAS, chat })
+  for (const bad of ['', ' ', 'chat:', 'orca_session_id:', 'chat:orca_session_id:', '--focus', 'a b', `${CHAT} `, 'x'.repeat(121), 'dddddddd-dddd-4ddd-8ddd-dddddddddddd']) assert.deepEqual(await prova(CHAT, bad), { aperta: false, motivo: 'the answer of Orca does not name this chat' }, JSON.stringify(bad))
+  for (const bad of [null, undefined, 7, {}, [CHAT]]) assert.equal((await prova(CHAT, bad)).aperta, false, JSON.stringify(bad))
+  // A prefix alone names no chat, also when it is what was asked.
+  assert.equal((await prova('chat:', 'chat:')).aperta, false)
+  const forme = [CHAT, CHAT.toUpperCase(), `chat:${CHAT}`, `orca_session_id:${CHAT}`, `chat:orca_session_id:${CHAT}`]
+  for (const chiesta of forme) for (const detta of forme) assert.deepEqual(await prova(chiesta, detta), { aperta: true, attiva: true }, `${chiesta} ${detta}`)
 })
 
 // The effort of the orchestration workers: `worker-show --full`, in the background, once per dispatch.
@@ -2714,7 +2778,7 @@ test('leggiPfp and leggiRegistro treat backslashes as separators only on Windows
   const f = finte()
   const windows = process.platform === 'win32'
   const radice = windows ? 'C:\\Users\\alice' : '/x/a\\b'
-  f.dip.stato = async () => ({ file: true, byte: png.length, modificato: 100 })
+  f.dip.stato = async () => ({ file: true, byte: png.length, modificato: 100, nodo: '', impronta: '100' })
   f.dip.leggiByte = async () => png
   f.dip.vero = async (p) => {
     if (p.endsWith('/registri')) return p
@@ -2766,15 +2830,17 @@ test('Windows paths: `~\\` expands, a bot home written with «\\» is a bot home
   assert.equal(dividiPercorso('state.json'), null)
 })
 
-test('`worktree ps` without `programStatus`: what an agent is doing falls back to what Orca still gives, one short line', async () => {
-  const { normaSchede, nomeAgente } = await import('./norma')
+test('`worktree ps` without `programStatus`: what an agent is doing falls back to `activity`; what it said is kept apart, one short line', async () => {
+  const { dettoDi, normaSchede, nomeAgente } = await import('./norma')
   const fa = (agente: Record<string, unknown>) => normaSchede([{ repo: 'r', displayName: 'd', path: '/x', agents: [{ address: 't1', agentType: 'claude', state: 'working', conversationName: 'Chat', ...agente }] }], '')[0].agenti[0].cosaFa
   assert.equal(fa({ programStatus: { message: 'Writes the tests' }, activity: 'Reads', lastAssistantMessage: 'Said' }), 'Writes the tests')
   assert.equal(fa({ activity: 'Reads the files' }), 'Reads the files')
   // Orca 1.4.320 gives `activity` as an object (its title is the chat's title, not what the agent does): never «[object Object]».
-  assert.equal(fa({ activity: { status: 'working', title: 'Home', listed: true }, lastAssistantMessage: 'I am fixing the parser.\nSECOND LINE\nTHIRD' }), 'I am fixing the parser.')
+  assert.equal(fa({ activity: { status: 'working', title: 'Home', listed: true }, lastAssistantMessage: 'I am fixing the parser.' }), '')
+  assert.equal(dettoDi({ lastAssistantMessage: 'I am fixing the parser.\nSECOND LINE\nTHIRD' }, ''), 'I am fixing the parser.')
+  assert.equal(dettoDi({ lastAssistantMessage: { text: 'x' } }, ''), '')
   assert.equal(fa({ activity: { status: 'working', title: 'Home' } }), '')
-  assert.equal(fa({ lastAssistantMessage: 'x'.repeat(400) }).length, 90)
+  assert.equal(dettoDi({ lastAssistantMessage: 'x'.repeat(400) }, '').length, 90)
   assert.equal(fa({}), '')
   // The agent ids Orca's own CLI names (`orca orchestration worker-start --help`, 1.4.320), by the name it gives them.
   assert.deepEqual(['opencode', 'opencode2', 'copilot', 'dsh', 'muse', 'omp', 'cursor', 'pi'].map(nomeAgente), ['OpenCode', 'OpenCode', 'Copilot', 'DeepSeek Harness', 'Muse', 'OMP', 'Cursor', 'Pi'])
@@ -2802,7 +2868,9 @@ test('the backlog of worker-show never grows past the cap, however many dispatch
 test('the panel waits two minutes for a picture, not the 30 seconds of the default: a slow CLI is not a dead worker', () => {
   const sorgente = readFileSync(new URL('../panel/regia.js', import.meta.url), 'utf8')
   assert.match(sorgente, /const ATTESA_QUADRO_MS = 120_000\b/)
-  assert.match(sorgente, /api\.plugin\.request\(nome, \{ timeoutMs: ATTESA_QUADRO_MS \}\)/)
+  // The options are the third argument: as the second they are the input, and the default stays.
+  assert.match(sorgente, /api\.plugin\.request\(nome, \{\}, \{ timeoutMs: ATTESA_QUADRO_MS \}\)/)
+  assert.doesNotMatch(sorgente, /plugin\.request\([^,()]+, \{ timeoutMs:/)
 })
 
 test('the Office card of an agent leaves out the five state-file rows when no state file is set', async () => {
@@ -2828,6 +2896,26 @@ test('the Office card of an agent leaves out the five state-file rows when no st
   // With a state file the five rows are there, as before.
   const con = scheda(conStato(1000))
   for (const riga of ['class="r modello', 'class="r ctx', 'class="r cache', 'class="r sub']) assert.equal(con.includes(riga), true, riga)
+})
+
+test('with no state file the Office card keeps the account and the context use that are turned on, and still no empty state-file row', async () => {
+  const V = await import('../panel/viste.js')
+  const q = quadro()
+  const a = q.progetti.flatMap((p: any) => p.agenti).find((x: any) => x.terminale && !x.bot)
+  const scheda = () => {
+    const html = V.ufficio(q, NOW, { scelto: a.terminale }), da = html.indexOf('<aside class="scheda-agente')
+    assert.ok(da >= 0, 'the card is open')
+    return html.slice(da, html.indexOf('</aside>', da))
+  }
+  Object.assign(a, { contesto: 370_000, finestra: 1_000_000, contestoPct: 37 })
+  assert.equal(scheda().includes('class="r ctx'), false, 'context use is off')
+  q.fonti.trascrizioni = true
+  assert.match(scheda(), /class="r ctx"[^>]*>.*37%/)
+  a.conto = { manca: 'trascrizione' }
+  const { rigaConto } = await import('../panel/conti.js')
+  const riga = rigaConto(a.conto, a.bot)
+  assert.ok(riga && scheda().includes(riga))
+  for (const vuota of ['class="r cache', 'class="r sub', 'class="mancanti"']) assert.equal(scheda().includes(vuota), false, vuota)
 })
 
 // ---------- slow is not dead (#28, #16): a CLI that takes its time, a server with one slow read ----------
@@ -3009,6 +3097,37 @@ test('a chat link of a bot on a paired server runs `bot chats open` on that serv
   const dopo = lanciati.length
   for (const altro of [{ ...chat, server: 'elsewhere' }, { percorso: null, terminale: null, bot: QUILL, chat: CHAT }]) await worker.request('regia.apri', altro)
   assert.deepEqual(lanciati.slice(dopo).filter((a) => a.includes('open')), [])
+})
+
+test('a paired server marked as silent is not asked to open a chat for a minute: its bot\'s home opens, and the note says why', async () => {
+  const f = dueComputer()
+  conRighe(f, (casa) => [{ ...casa, worktreeId: CASA_QUILL, agents: [] }])
+  const CHAT = 'd1f0c0de-0000-4000-8000-0000000000aa'
+  const diPrima = f.dip.lancia, chieste: string[][] = []
+  const adesso = { ora: f.dip.adesso() }
+  f.dip.adesso = () => adesso.ora
+  let muto = false
+  f.dip.lancia = async (eseguibile, argomenti, scadenzaMs) => {
+    if (argomenti.join(' ').startsWith('bot chats open ')) chieste.push(argomenti)
+    if (muto && argomenti.includes('--environment')) throw Object.assign(new Error('Command failed'), { killed: true })
+    if (argomenti.join(' ').startsWith('bot chats open ')) return JSON.stringify({ ok: true, result: { chatId: CHAT, focused: true } })
+    return diPrima(eseguibile, argomenti, scadenzaMs)
+  }
+  const { worker, aperti } = await montaApri(aperta, f)
+  await worker.request('regia.aggiorna')
+  const chat = { percorso: f.casa, terminale: null, server: 'hub', bot: QUILL, chat: CHAT }
+  muto = true
+  await worker.request('regia.aggiorna')
+  const esito = await worker.request('regia.apri', chat)
+  assert.deepEqual([esito.aperto, esito.come], [true, 'scheda'])
+  assert.equal(esito.motivo, "Opened Quill's workspace, not the chat: the paired server “hub” is not answering.")
+  assert.deepEqual(chieste, [])
+  assert.deepEqual(aperti, [CASA_QUILL])
+  // A minute later it is asked again.
+  muto = false
+  adesso.ora += 61_000
+  assert.deepEqual(await worker.request('regia.apri', chat), { aperto: true, come: 'chat' })
+  assert.equal(chieste.length, 1)
 })
 
 // ---------- which sub-agents a worker is running (#30): from the state file's `subAgentiAttivi`, one short line each ----------

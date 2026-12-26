@@ -2,15 +2,17 @@
 // Tutto l'HTML viene da viste.js. Il pannello non chiama mai la rete né la CLI: parla solo col worker.
 import * as V from './viste.js'
 import * as GER from './gerarchia.js'
+import * as CHAT from './chat.js'
 import { T } from './testi.js'
 import { avviaColori, sezioneColori } from './colors.js'
+import { conDatiScelti, sezioneAgenti } from './contesto.js'
 import { sezioneModelli, PREF_MODELLI } from './models.js'
 import { montaPrefs } from './prefs.js'
 import { avviaLingua, interruttore } from './lingua.js'
 
 const api = globalThis.orca
 const $ = (id) => document.getElementById(id)
-const VISTE = { panoramica: V.panoramica, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, gerarchia: GER.gerarchia, contesto: V.contesto, incroci: V.incroci }
+const VISTE = { panoramica: V.panoramica, chat: CHAT.chat, coda: V.coda, flussi: V.flussi, ufficio: V.ufficio, gerarchia: GER.gerarchia, contesto: V.contesto, incroci: V.incroci }
 
 // Fermo: lo chiede il sistema («riduci movimento») oppure l'impostazione «Animations: off» del plugin, che
 // arriva col quadro e mette la classe `fermo` sulla pagina (il CSS ferma tutto anche lì).
@@ -35,7 +37,15 @@ let vista = 'panoramica'
 // o la voce esce dalla coda.
 // Della vista Hierarchy: `ger`, cioè l'anteprima di «Apply to bots» (le regole come le manderebbe il worker), gli
 // esiti dell'ultimo invio, e se una richiesta è in corso.
-const scelte = { scavalco: '', lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {}, ger: {} }
+const scelte = { scavalco: '', lista: false, scelto: '', tipo: '', tutti: false, stato: '', fornitore: '', aperte: [], filtro: '', progetto: undefined, chiuse: [], prova: '', esiti: {}, ger: {}, chatStati: [], chatPiegate: [], chatChiuse: [], chatDaChiudere: '', chatGettone: '', chatLavora: false, chatInChiusura: false }
+// Le righe della vista «Chats» (`regia.chat`): si chiedono solo mentre la si guarda, e a ogni quadro nuovo.
+const chatTenute = CHAT.tieniRighe({ chiedi: () => api.plugin.request('regia.chat'), vedi: campiVisti })
+// Le due sezioni di «[ prefs ]» che accendono dati di chi guarda: finché non sono lette, quei dati non si mostrano.
+let sezChat = null, sezAgenti = null
+/** I campi in più che si possono mostrare adesso. */
+function campiVisti() {
+  return { ...sezChat?.visti(), ...sezAgenti?.visti() }
+}
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
 // Piattaforma e modello sulle schede: mostrarli o no, in breve o per intero (models.js; nello storage del pannello).
 let prefModelli = { ...PREF_MODELLI }
@@ -187,7 +197,7 @@ document.addEventListener('error', (evento) => {
 function disegna() {
   if (!quadro) return
   // Le poche frasi fisse che il worker scrive nei dati vanno nella lingua scelta; i clic lavorano sul quadro com'è.
-  disegnaQuadro(V.nellaLingua(quadro), Date.now())
+  disegnaQuadro(V.nellaLingua(conDatiScelti(quadro, campiVisti())), Date.now())
 }
 function disegnaQuadro(quadro, ora) {
   // Se il file di stato è stato tolto, una vista che non ha più la sua scheda torna alla Overview. Se per un giro non si
@@ -195,7 +205,7 @@ function disegnaQuadro(quadro, ora) {
   const schede = V.schede(quadro)
   if (quadro.fonti.motore.spento && !schede.some(([id]) => id === vista)) vista = 'panoramica'
   // Intanto la sua scheda resta, al suo posto: se no nessuna è selezionata, e Overlaps scivola dove stava Context.
-  if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(4, 0, ['contesto', T.contesto.tab, 0, ''])
+  if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(5, 0, ['contesto', T.contesto.tab, 0, ''])
   metti($('fonti'), V.fonti(quadro, ora), 'fonti')
   metti(
     $('schede'),
@@ -217,7 +227,7 @@ function disegnaQuadro(quadro, ora) {
     void el.offsetWidth
     el.classList.add(Number(el.textContent) > Number(prima) ? 'sale' : 'scende')
   }
-  metti($('vista'), VISTE[vista](q, ora, { ...scelte, nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
+  metti($('vista'), VISTE[vista](q, ora, { ...scelte, elenco: chatTenute.righe(), nati: [...mosse.nati.keys()], spenti: [...mosse.spenti.keys()], usciti: mosse.usciti, entrati: [...mosse.entrati.keys()], partiti: mosse.partiti, passati: [...mosse.passati.keys()] }), 'vista')
   // La scheda della prova scelta sta sotto ogni vista: dal vivo finché gira, col registro quando è finita.
   const prova = scelte.prova ? (quadro.sandbox?.prove ?? []).find((p) => p.id === scelte.prova) : null
   if (prova) copiaProva = prova
@@ -343,7 +353,7 @@ const ATTESA_QUADRO_MS = 120_000
 async function carica(nome = 'regia.quadro') {
   try {
     const prima = quadro
-    quadro = await api.plugin.request(nome, { timeoutMs: ATTESA_QUADRO_MS })
+    quadro = await api.plugin.request(nome, {}, { timeoutMs: ATTESA_QUADRO_MS })
     // Una lingua scelta altrove (un altro pannello, la finestra fuori da Orca) arriva col quadro: si segue la più recente.
     lingue?.segui(quadro?.linguaScelta)
     animazioni(quadro)
@@ -351,6 +361,7 @@ async function carica(nome = 'regia.quadro') {
     scelte.esiti = esitiVivi(scelte.esiti, quadro)
     disegna()
     lampeggia(quadro)
+    void caricaChat()
   } catch (errore) {
     // Resta scritto nei log del plugin (`orca plugin logs`): un errore qui non deve passare in silenzio.
     console.error('[panel]', errore)
@@ -359,6 +370,64 @@ async function carica(nome = 'regia.quadro') {
   }
 }
 
+
+/** Il fuoco su un elemento della vista, per la sua chiave. */
+const fuocoSu = (k) => [...$('vista').querySelectorAll('[data-k]')].find((x) => x.dataset.k === k)?.focus({ preventScroll: true })
+
+/** Quanto si aspetta il worker: tre comandi di Orca, dieci secondi al massimo ciascuno, e un margine. */
+const ATTESA_CHIUDI_MS = 45_000
+/** La riga che chiede «chiudo questo terminale?»; vuoto: nessuna. La conferma di quella di prima non vale più. */
+let domandaChiusura = 0
+function domandaPer(chiave) {
+  domandaChiusura++
+  Object.assign(scelte, { chatDaChiudere: chiave, chatGettone: '', chatLavora: false })
+}
+/** Il primo clic: la domanda compare subito, e la si può confermare quando il worker ha dato la sua conferma. Non chiude niente. */
+async function chiediChiusura(chiave) {
+  domandaPer(chiave)
+  disegna()
+  fuocoSu('annulla-chiusura')
+  const questa = domandaChiusura
+  const r = await api.plugin.request('regia.chiudi', { chiave }).catch((errore) => void console.error('[panel]', errore))
+  // Intanto si è annullato, o si è chiesto di un altro.
+  if (questa !== domandaChiusura) return
+  if (typeof r?.conferma === 'string') Object.assign(scelte, { chatGettone: r.conferma, chatLavora: r.lavora === true })
+  else {
+    domandaPer('')
+    avviso(T.chat.notClosed(r?.motivo || T.chat.askFailed))
+  }
+  disegna()
+  if (!scelte.chatDaChiudere) fuocoSu(`chiudi:${chiave}`)
+}
+/** Chiude il terminale di un agente: solo dal clic sulla conferma, una volta sola. */
+async function chiudiAgente(chiave) {
+  if (scelte.chatInChiusura || !scelte.chatGettone || chiave !== scelte.chatDaChiudere) return
+  scelte.chatInChiusura = true
+  disegna()
+  try {
+    avviso(CHAT.esitoChiusura(await api.plugin.request('regia.chiudi', { chiave, conferma: scelte.chatGettone }, { timeoutMs: ATTESA_CHIUDI_MS })))
+  } catch (errore) {
+    console.error('[panel]', errore)
+    avviso(CHAT.esitoChiusura(null))
+  }
+  scelte.chatInChiusura = false
+  domandaPer('')
+  disegna()
+  await caricaChat()
+}
+
+/** Le righe della vista «Chats», se è quella aperta. Una richiesta andata storta lascia le righe di prima. */
+async function caricaChat() {
+  if (vista !== 'chat') return
+  try {
+    if ((await chatTenute.carica()) && vista === 'chat') disegna()
+  } catch (errore) {
+    console.error('[panel]', errore)
+  }
+}
+
+/** Mette `x` in un elenco di scelte, o lo toglie se c'è già. */
+const alterna = (elenco, x) => (elenco.includes(x) ? elenco.filter((y) => y !== x) : [...elenco, x])
 
 // ---------- andare a una scheda: si scorre fin lì e la si evidenzia un attimo ----------
 const spegni = new WeakMap()
@@ -679,6 +748,7 @@ document.addEventListener('click', async (evento) => {
     el.disabled = false
   } else if (d.vista) {
     vista = d.vista in VISTE ? d.vista : 'panoramica'
+    if (!scelte.chatInChiusura) domandaPer('')
     // Dal diagramma si arriva all'Ufficio anche già filtrato su chi aspetta.
     if ('stato' in d) {
       scelte.stato = d.stato
@@ -687,6 +757,7 @@ document.addEventListener('click', async (evento) => {
     }
     disegna()
     scrollTo(0, 0)
+    void caricaChat()
   } else if (d.vai) {
     vai(d.vai)
   } else if ('scegli' in d) {
@@ -695,6 +766,25 @@ document.addEventListener('click', async (evento) => {
     if (scelte.scelto) scelte.prova = ''
     disegna()
     if (scelte.scelto) $('scheda-agente')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
+  } else if ('chatStato' in d) {
+    scelte.chatStati = d.chatStato ? alterna(scelte.chatStati, d.chatStato) : []
+    disegna()
+  } else if (d.chatPiega) {
+    scelte.chatPiegate = alterna(scelte.chatPiegate, d.chatPiega)
+    disegna()
+  } else if (d.chatChiuse) {
+    scelte.chatChiuse = alterna(scelte.chatChiuse, d.chatChiuse)
+    disegna()
+  } else if ('chatChiudi' in d) {
+    // «close» chiede conferma nella riga, col fuoco su «cancel»; vuoto: ci si è ripensato.
+    if (scelte.chatInChiusura) return
+    if (d.chatChiudi) return void (await chiediChiusura(d.chatChiudi))
+    const prima = scelte.chatDaChiudere
+    domandaPer('')
+    disegna()
+    fuocoSu(`chiudi:${prima}`)
+  } else if (d.chatConferma) {
+    await chiudiAgente(d.chatConferma)
   } else if ('ufficioLista' in d) {
     scelte.lista = Boolean(d.ufficioLista)
     disegna()
@@ -788,12 +878,42 @@ document.addEventListener('change', async (evento) => {
   disegna()
 })
 
+/**
+ * I tasti della vista «Chats» (chat.js: `tasto`): N, J, K, le frecce e 1–5. Valgono solo in quella vista, e mai mentre si
+ * scrive in un campo, si usa un menu o il riquadro «[ prefs ]» è aperto. Invio non serve: ogni riga è un tasto col fuoco.
+ */
+function tastiChat(evento) {
+  const da = evento.target instanceof Element ? evento.target : null
+  if (vista !== 'chat' || !chatTenute.righe() || evento.defaultPrevented || !$('pref-riquadro').hidden || da?.closest('input, select, textarea, [contenteditable]')) return
+  const t = CHAT.tasto(evento)
+  if (!t) return
+  evento.preventDefault()
+  if (t.stato) {
+    scelte.chatStati = alterna(scelte.chatStati, t.stato)
+    return disegna()
+  }
+  if (t.attesa) {
+    Object.assign(scelte, CHAT.mostraAttese(chatTenute.righe(), scelte))
+    disegna()
+  }
+  const voci = [...$('vista').querySelectorAll('[data-chat-r], [data-chat-piega], [data-chat-chiuse]')]
+  const k = CHAT.prossima(voci.map((x) => ({ k: x.dataset.k, stato: x.dataset.chatR || '' })), CHAT.voceDi(document.activeElement?.dataset?.k || '', scelte.chatDaChiudere), t.vai, t.attesa)
+  const dove = voci.find((x) => x.dataset.k === k)
+  dove?.focus({ preventScroll: true })
+  dove?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
+}
+document.addEventListener('keydown', tastiChat)
+
 // Da tastiera: i nodi del diagramma non sono <button>, quindi Invio e Spazio li premono qui.
 document.addEventListener('keydown', (evento) => {
   if (evento.key === 'Escape') {
     if (tab.fisso || tab.sopra) { chiudiTab(); disegna() }
     else if (scelte.prova) { scelte.prova = ''; disegna() }
     else if (scelte.scavalco) { scelte.scavalco = ''; disegna() }
+    // Prima si toglie la domanda «chiudo questo terminale?», poi i filtri.
+    else if (vista === 'chat' && scelte.chatDaChiudere && !scelte.chatInChiusura && $('pref-riquadro').hidden) { const k = scelte.chatDaChiudere; domandaPer(''); disegna(); fuocoSu(`chiudi:${k}`) }
+    // Un Esc che chiude il riquadro «[ prefs ]» (lo fa prefs.js) non toglie anche i filtri.
+    else if (vista === 'chat' && scelte.chatStati.length && $('pref-riquadro').hidden) { scelte.chatStati = []; disegna() }
     return nascondiFumetto()
   }
   if (evento.key !== 'Enter' && evento.key !== ' ') return
@@ -989,6 +1109,21 @@ try {
 // Il tasto «[ prefs ]» della barra: una sezione per argomento (prefs.js), ognuna con le sue preferenze salvate.
 const sezModelli = await sezioneModelli({ storage: api.storage, cambiate: (p, daFuori) => { prefModelli = p; disegna(); if (daFuori) prefs?.ridisegna() } })
 prefModelli = sezModelli.pref
+/** Una casella è cambiata, o il suo salvataggio è finito: quello che è spento sparisce adesso, il resto si richiede. */
+function campiCambiati(daFuori) {
+  chatTenute.scelta()
+  disegna()
+  void caricaChat()
+  if (daFuori) prefs?.ridisegna()
+}
+function nonSalvata(motivo) {
+  avviso(T.prefs.failed(motivo || T.pannello.errorWord))
+  prefs?.ridisegna()
+}
+// La sezione «chats view»: i campi in più delle righe li legge il worker, quindi a scelta salvata si richiedono le righe.
+sezChat = await CHAT.sezioneChat({ storage: api.storage, cambiate: campiCambiati, fallita: nonSalvata })
+// La sezione «agents»: anche questi li legge il worker, che appena la scelta è salvata rifà il quadro; l'account sta anche sulle righe delle chat.
+sezAgenti = await sezioneAgenti({ storage: api.storage, cambiate: campiCambiati, fallita: nonSalvata })
 // La sezione «colors»: il template si vede subito (scegli lo mette su <html> prima di salvarlo), quindi il riquadro si
 // ridisegna col radio nuovo; se il salvataggio non riesce torna quello di prima, il riquadro si rimette a posto e lo
 // si dice.
@@ -1005,7 +1140,7 @@ const coloriPref = {
     return true
   }
 }
-prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [sezModelli.sezione, coloriPref] })
+prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [sezModelli.sezione, coloriPref, sezAgenti.sezione, sezChat.sezione] })
 
 // Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
 await carica()

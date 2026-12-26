@@ -1,10 +1,12 @@
 // La finestra di contesto nel pannello: il bordo della foto come contatore, i due numeri nel tabellone e la vista
-// Context. Il dato viene dal file di stato (`contesto` e `finestra` di ogni agente, vedi il README): senza un file, o
-// se nessun agente lo porta, qui non si disegna niente e la scheda non c'è.
+// Context. Il dato viene dal file di stato (`contesto` e `finestra` di ogni agente, vedi il README) e, se nei prefs è acceso
+// «show context use», dalle trascrizioni di Claude Code (src/campi.ts). Senza né l'uno né l'altro, o se il file non lo porta
+// per nessuno, qui non si disegna niente e la scheda non c'è.
 //
 // Non importa viste.js, che importa questo file: sarebbe un cerchio, e il pannello partirebbe o no a seconda di quale
 // si carica per primo. Gli attrezzi glieli dà viste.js (`usa`) mentre si carica; chi arriva qui passa comunque da lì.
 import { EDIZIONE } from './edizione.js'
+import { sezioneSpunte } from './prefs.js'
 import { T, lingua } from './testi.js'
 
 let azApri, chiaveIcona, comeSiLegge, dici, durata, e, fa, fornitoreDi, gettoni, gruppiTabellone, info, oraDi, plurale, ritratto, suaDi, versoAgente
@@ -13,6 +15,38 @@ export function usa(attrezzi) {
 }
 const ALTRO = EDIZIONE.contesto || {}
 
+// ---------- le preferenze, spente in partenza (la sezione «agents» del riquadro «[ prefs ]») ----------
+/** La chiave nello storage del plugin: la scrive il pannello, e il worker legge la cronologia e le trascrizioni solo se una è accesa (src/campi.ts). */
+export const CHIAVE_AGENTI = 'agenti.campi'
+export const campiAgentiDa = (x) => ({ contesto: x?.contesto === true, conto: x?.conto === true })
+export const sezioneAgenti = ({ storage, cambiate, fallita, pazienza }) =>
+  sezioneSpunte({ storage, cambiate, fallita, pazienza, id: 'agenti', chiave: CHIAVE_AGENTI, da: campiAgentiDa, titolo: () => T.contesto.prefsHead, voci: () => ({ contesto: T.contesto.prefShow, conto: T.conto.prefShow }), note: () => [T.contesto.prefWhere, T.conto.prefWhere] })
+
+/**
+ * Il quadro con i soli dati in più che si vogliono vedere (`vedi`: `contesto`, `conto`, e `anteprima` per `detto`): una casella appena spenta
+ * vale da subito, prima che il worker rifaccia il quadro. Il contesto che viene dal file di stato resta.
+ */
+export function conDatiScelti(q, vedi) {
+  if (!q || (vedi.contesto && vedi.conto && vedi.anteprima)) return q
+  const daTrascrizione = (a) => a.ctxDa || a.ctxManca
+  const agente = (a) => {
+    const { conto, ctxDa, ctxManca, altreChat, detto, ...senza } = a
+    const resto = vedi.anteprima && detto ? { ...senza, detto } : senza
+    if (vedi.contesto) return { ...resto, ...(vedi.conto && conto ? { conto } : {}), ...(ctxDa ? { ctxDa } : {}), ...(ctxManca ? { ctxManca } : {}), ...(altreChat ? { altreChat } : {}) }
+    const altre = (altreChat || []).filter((c) => !daTrascrizione(c))
+    return { ...resto, ...(ctxDa ? { contesto: null, finestra: null, contestoPct: null } : {}), ...(altre.length ? { altreChat: altre } : {}), ...(vedi.conto && conto ? { conto } : {}) }
+  }
+  const gruppi = (elenco) => elenco.map((p) => ({ ...p, agenti: p.agenti.map(agente) }))
+  const { trascrizioni, ...fonti } = q.fonti
+  return {
+    ...q,
+    fonti: vedi.contesto ? q.fonti : fonti,
+    ...(q.progetti ? { progetti: gruppi(q.progetti) } : {}),
+    ...(q.ufficio ? { ufficio: gruppi(q.ufficio) } : {}),
+    ...(q.bot && !vedi.conto ? { bot: q.bot.map(({ conto, ...b }) => b) } : {})
+  }
+}
+
 /** Quanto contesto ha usato una sessione, in percento (anche con la virgola). Null: il dato non c'è, e non si inventa. */
 export const pctContesto = (a) => {
   if (!a) return null
@@ -20,7 +54,7 @@ export const pctContesto = (a) => {
   return typeof a.contestoPct === 'number' && Number.isFinite(a.contestoPct) ? a.contestoPct : null
 }
 /** C'è qualcosa da leggere? Senza un dato, niente scheda e niente numeri. Conta anche quello di un'altra chat di un bot. */
-export const presente = (q) => Boolean(ALTRO.sempre) || q.progetti.some((p) => p.agenti.some((a) => pctContesto(a) !== null || (a.altreChat || []).some((c) => pctContesto(c) !== null)))
+export const presente = (q) => Boolean(ALTRO.sempre) || Boolean(q.fonti.trascrizioni) || q.progetti.some((p) => p.agenti.some((a) => pctContesto(a) !== null || (a.altreChat || []).some((c) => pctContesto(c) !== null)))
 /** Lo stesso, per le stanze della mappa. */
 export const nelleStanze = (stanze) => Boolean(ALTRO.sempre) || stanze.some((s) => s.agenti.some((a) => pctContesto(a) !== null))
 /**
@@ -49,12 +83,17 @@ export function tracciatoBordo(lati, x = 0, y = 0, s = 100) {
 /** Il contatore di un agente, pronto per `ritratto`. `vecchio`: è l'ultimo valore di un file di stato fermo. Null: manca. */
 export function ctxDi(a) {
   const c = bordoContesto(pctContesto(a))
-  return c ? { ...c, vecchio: a.vecchio !== undefined } : null
+  return c ? { ...c, vecchio: a.vecchio !== undefined && !a.ctxDa } : null
 }
+/** I token di chi ha una finestra che non si sa (solo dalle trascrizioni): si scrivono quelli, mai una percentuale. Null: non è il caso. */
+const soloToken = (a) => (a.ctxDa && !a.finestra && a.contesto ? a.contesto : null)
+/** Perché manca, a parole. Vuoto: chi ha dato il quadro non lo dice. */
+export const percheManca = (a) => (a && a.ctxManca && T.contesto.why[a.ctxManca]) || ''
 const dettoCtx = (a) => (typeof a.contesto === 'number' && a.finestra ? T.stat.contextUsed(gettoni(a.contesto), gettoni(a.finestra)) : T.contesto.used)
 /** Il numero piccolo sotto il nome, a cifre allineate, nel colore della soglia. Niente se il dato manca. */
 export function numeroCtx(a, tag = 'span') {
-  const c = ctxDi(a)
+  const c = ctxDi(a), t = soloToken(a)
+  if (t) return `<${tag} class="pct-ctx" title="${e(T.contesto.tokensOnly(gettoni(t)))}"><b class="num">${gettoni(t)}</b></${tag}>`
   return c ? `<${tag} class="pct-ctx k-${c.tono}${c.vecchio ? ' vecchio' : ''}" title="${e(dettoCtx(a))}${c.vecchio ? T.contesto.stopped : ''}"><b class="num">${c.numero}%</b></${tag}>` : ''
 }
 
@@ -77,6 +116,13 @@ export const metroAvatar = (ctx, x, y, s) => `<rect class="traccia" x="${x}" y="
 export const numeroAvatar = (ctx, x, y) => `<text class="pct k-${ctx.tono}${ctx.vecchio ? ' vecchio' : ''}" x="${x}" y="${y}" text-anchor="middle">${ctx.numero}%</text>`
 /** La riga del riquadro al passaggio del mouse. */
 export const riga1 = (ctx, a = null) => T.contesto.hover(ctx.numero, a && a.finestra ? gettoni(a.finestra) : '')
+/** La stessa riga per chi una percentuale non ce l'ha: i token, o il perché. Vuota se non si sa nemmeno quello. */
+export const riga0 = (a) => (soloToken(a) ? T.contesto.tokensOnly(gettoni(a.contesto)) : percheManca(a) ? T.contesto.noDataHover(percheManca(a)) : '')
+/** Quello che va nella riga «context» di una scheda per chi una percentuale non ce l'ha: i token e «window unknown», o una lineetta e il perché. */
+export function valoreSenza(a) {
+  if (soloToken(a)) return `<b class="num">${gettoni(a.contesto)}</b> <span class="muto">${e(T.contesto.why.finestra)}</span>`
+  return percheManca(a) ? `<span class="manca" title="${e(T.contesto.noDataHover(percheManca(a)))}">— ${e(percheManca(a))}</span>` : ''
+}
 
 // ---------- il tabellone ----------
 /**
@@ -130,7 +176,8 @@ export function elenco(q, v, quanti) {
 const barraSoglie = (ctx) => `<svg class="barra-f k-${ctx.tono}" viewBox="0 0 100 12" preserveAspectRatio="none" aria-hidden="true"><rect class="fondo" y="3" width="100" height="6"/>${ctx.tratto > 0 ? `<rect class="pieno" y="3" width="${ctx.tratto}" height="6"/>` : ''}<path class="tacca" d="M60 0V12M80 0V12" vector-effect="non-scaling-stroke"/></svg>`
 /**
  * Le righe della vista Context. Funzione pura: serve anche alle prove.
- * `con`: gli agenti dell'Office (un avatar per bot) che hanno il dato, dal più pieno. `senza`: chi non ce
+ * `con`: gli agenti dell'Office (un avatar per bot) che hanno il dato, dal più pieno. `ignote`: quelli di cui si sanno i
+ * token ma non la finestra, da chi ne ha di più. `senza`: chi non ce
  * l'ha, in fondo: gli agenti di cui il file non dice il contesto e i bot che non hanno una sessione aperta.
  * Lo stato di ogni riga è cosa sta facendo e da quanto.
  */
@@ -145,15 +192,16 @@ export function righeContesto(q, ora) {
   }
   const righe = chiSiConta(q, g.tutti).map((a) => ({ a, ctx: ctxDi(a), stato: statoDi(a) }))
   const con = righe.filter((r) => r.ctx).sort((x, y) => y.ctx.tratto - x.ctx.tratto || y.ctx.numero - x.ctx.numero || x.a.nome.localeCompare(y.a.nome))
+  const ignote = righe.filter((r) => !r.ctx && soloToken(r.a)).sort((x, y) => y.a.contesto - x.a.contesto || x.a.nome.localeCompare(y.a.nome))
   const inUfficio = new Set(g.tutti.filter((a) => a.bot).map((a) => a.nome.toLowerCase()))
   const senza = [
-    ...righe.filter((r) => !r.ctx).map((r) => ({ ...r, perche: q.fonti.motore.spento ? T.contesto.why.noFile : r.a.vecchio !== undefined || !q.fonti.motore.ok ? T.contesto.why.stopped : r.a.altreChat ? T.contesto.why.noHome : fornitoreDi(r.a) === 'claude' ? T.contesto.why.notYet : T.contesto.why.unknown })),
+    ...righe.filter((r) => !r.ctx && !soloToken(r.a)).map((r) => ({ ...r, perche: percheManca(r.a) || (q.fonti.trascrizioni && q.fonti.motore.spento ? T.contesto.why.attesa : q.fonti.motore.spento ? T.contesto.why.noFile : r.a.vecchio !== undefined || !q.fonti.motore.ok ? T.contesto.why.stopped : r.a.altreChat ? T.contesto.why.noHome : fornitoreDi(r.a) === 'claude' ? T.contesto.why.notYet : T.contesto.why.unknown) })),
     ...q.bot.filter((b) => !inUfficio.has(b.nome.toLowerCase()) && !(ALTRO.diBot && ALTRO.diBot(b) !== null)).map((b) => ({ a: { nome: b.nome, bot: true, stato: 'fermo', senzaSessione: true }, ctx: null, stato: { fase: '', testo: '' }, perche: T.contesto.why.noSession }))
   ]
-  return { con, senza }
+  return { con, ignote, senza }
 }
 export function contesto(q, ora) {
-  const { con, senza } = righeContesto(q, ora)
+  const { con, ignote, senza } = righeContesto(q, ora)
   const fotoBot = new Map(q.bot.map((b) => [b.nome.toLowerCase(), { ico: chiaveIcona(b), foto: b.foto, sua: suaDi(b), emoji: b.emoji ?? null, diBot: b }]))
   const faccia = (a) => {
     const f = a.bot ? fotoBot.get(a.nome.toLowerCase()) : null
@@ -167,12 +215,15 @@ export function contesto(q, ora) {
   const fa = (a, stato) => (a.di ? `${T.contesto.otherChat(a.di)} · ${stato.testo}` : stato.testo)
   const riga = ({ a, ctx, stato }) =>
     `<li><button type="button" class="fin k-${ctx.tono}${ctx.vecchio ? ' vecchio' : ''}${stato.fase ? ' in-ciclo' : ''}" data-k="fin:${e(a.chiave)}"${azApri(bersaglioDi(a))}${info(`${a.nome} · ${dove(a)}`, dettoCtx(a), stato.testo, ALTRO.misurato ? ALTRO.misurato(a, oraDi, lingua()) : '', ctx.vecchio ? T.contesto.stoppedSince(oraDi(a.vecchio)) : '', clic(a))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span>${barraSoglie(ctx)}<b class="fin-p num">${ctx.numero}%</b><span class="fin-s taglia">${e(fa(a, stato))}${ctx.vecchio ? ` · ${T.fermo.notUpdated}` : ''}</span></button></li>`
+  const rigaIgnota = ({ a, stato }) =>
+    `<li><button type="button" class="fin ignota" data-k="fin:${e(a.chiave)}"${azApri(bersaglioDi(a))}${info(`${a.nome} · ${dove(a)}`, T.contesto.tokensOnly(gettoni(a.contesto)), stato.testo, clic(a))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span><span class="fin-vuota" aria-hidden="true"></span><b class="fin-p num">${gettoni(a.contesto)}</b><span class="fin-s taglia">${e(fa(a, stato))}</span></button></li>`
   const rigaSenza = ({ a, perche }) =>
     `<li><div class="fin senza"${info(`${a.nome} · ${dove(a)}`, T.contesto.noDataHover(perche))}>${faccia(a)}<span class="fin-n taglia">${e(a.nome)}</span><span class="fin-vuota" aria-hidden="true"></span><b class="fin-p num" aria-label="${T.contesto.noDataAria}">—</b><span class="fin-s taglia">${e(perche)}</span></div></li>`
   const pieni = con.filter((r) => r.ctx.numero >= 60).length
   return `<h2>${T.contesto.title} <small class="num">${con.length}</small></h2>
-    ${con.length ? `<ul class="finestre">${con.map(riga).join('')}</ul>` : `<p class="niente">${q.fonti.motore.spento ? T.contesto.needFile : q.fonti.motore.ok ? T.contesto.none : T.contesto.noneStopped}</p>`}
+    ${con.length ? `<ul class="finestre">${con.map(riga).join('')}</ul>` : `<p class="niente">${q.fonti.trascrizioni ? T.contesto.none : q.fonti.motore.spento ? T.contesto.needFile : q.fonti.motore.ok ? T.contesto.none : T.contesto.noneStopped}</p>`}
     ${con.length ? `<p class="come muto">${pieni ? T.contesto.atLeast60(plurale(pieni, ...T.contesto.window)) : T.contesto.nobody60} ${T.contesto.legend}</p>` : ''}
+    ${ignote.length ? `<h2>${T.contesto.unknownWindow} <small class="num">${ignote.length}</small></h2><p class="come muto">${T.contesto.unknownWindowWhat}</p><ul class="finestre">${ignote.map(rigaIgnota).join('')}</ul>` : ''}
     ${senza.length ? `<h2>${T.contesto.noData} <small class="num">${senza.length}</small></h2><ul class="finestre senza-dato">${senza.map(rigaSenza).join('')}</ul>` : ''}
     ${comeSiLegge(T.contesto.how(q))}`
 }

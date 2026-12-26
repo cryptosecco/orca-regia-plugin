@@ -5,7 +5,7 @@
 // messaggio o di un prompt.
 import { EDIZIONE } from './edizione'
 import { NOME, opzioniPredefinite, type Opzioni } from './opzioni'
-import type { Agente, AltraChat, Attesa, Bot, Coda, Domanda, Figlio, Fonti, Gerarchia, Livello, Messaggio, OffertaBot, Progetto, Prova, Quadro, RegolaPerBot, RegoleGerarchia, Scheda, SubAgente, Team, Violazione, VoceCoda } from './protocol'
+import type { Agente, AgenteScheda, AltraChat, Attesa, Bot, Coda, Conto, Domanda, Figlio, Fonti, Gerarchia, Livello, Messaggio, OffertaBot, Progetto, Prova, Quadro, RegolaPerBot, RegoleGerarchia, Scheda, SubAgente, Team, Violazione, VoceCoda } from './protocol'
 
 type Grezzo = any
 
@@ -411,6 +411,8 @@ export const NOME_SERVER = /^(?![-\s])(?!local$)[^\p{Cc}\p{Zl}\p{Zp}'"`\\]{1,128
  * `orca_session_id:` davanti. Lettere, cifre, `_`, `:`, `.` e `-`, mai un `-` in testa: solo così entra in un comando.
  */
 export const ID_CHAT = /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,119}$/
+/** L'id nudo di una chat, per confrontarne due: senza i prefissi facoltativi e senza maiuscole. Vuoto se non è un id. */
+export const idChatNudo = (id: unknown): string => (typeof id === 'string' && ID_CHAT.test(id) ? id.replace(/^(?:chat:)?(?:orca_session_id:)?/, '').toLowerCase() : '')
 
 /** Il server abbinato su cui vive un bot (`server` in `bot list`). Null: questo computer. `via` null: non si sa come chiederlo. */
 export function serverDi(bot: Grezzo): import('./protocol').ServerDiBot | null {
@@ -611,16 +613,20 @@ function modelloDiAgente(g: Grezzo, w: Grezzo, modelli: ModelliWorker | undefine
 }
 
 /**
- * Cosa sta facendo un agente, in una riga corta: `programStatus.message` finché Orca lo dà; poi `activity` se è un testo;
- * poi la prima riga dell'ultima cosa che ha detto (`lastAssistantMessage`). Dalla 1.4.31x `worktree ps` non dà più
- * `programStatus`, e `activity` è un oggetto (stato e titolo della chat, che non dice cosa fa): di quello non si prende niente.
+ * Cosa sta facendo un agente, in una riga corta: `programStatus.message` finché Orca lo dà; poi `activity` se è un testo.
+ * Dalla 1.4.31x `worktree ps` non dà più `programStatus`, e `activity` è un oggetto (stato e titolo della chat, che non dice
+ * cosa fa): di quello non si prende niente. Quello che l'agente ha detto è testo di una chat, e sta a parte (`dettoDi`).
  */
 function cosaFaDi(g: Grezzo, casa: string): string {
   const stato = typeof g?.programStatus?.message === 'string' ? g.programStatus.message : ''
   const attivita = typeof g?.activity === 'string' ? g.activity : ''
-  const detto = typeof g?.lastAssistantMessage === 'string' ? g.lastAssistantMessage : ''
-  return corto(stato, 90, casa) || primaRiga(attivita, 90, casa) || primaRiga(detto, 90, casa)
+  return corto(stato, 90, casa) || primaRiga(attivita, 90, casa)
 }
+/**
+ * La prima riga dell'ultima cosa che un agente ha detto, per chi non dice cosa fa. È testo di una conversazione: la chiede
+ * solo `conTesto` (src/worker.ts), con «show the text of each chat» acceso, e non va né nella coda né negli avvisi.
+ */
+export const dettoDi = (g: Grezzo, casa: string): string => (typeof g?.lastAssistantMessage === 'string' ? primaRiga(g.lastAssistantMessage, 90, casa) : '')
 
 /** Modello e sforzo di un worker, solo quelli che si sanno: da mettere in un oggetto del quadro. */
 const suCosaGira = (m: { modello?: string; sforzo?: string } | null | undefined): { modello?: string; sforzo?: string } => ({
@@ -696,8 +702,8 @@ export function normaAutomazioni(lista: Grezzo[]): Quadro['automazioni'] {
 
 export type CliGrezza = {
   bots: Grezzo[]
-  /** Per id del bot. `chatAlle`: quando `bot chats` ha risposto l'ultima volta. */
-  perBot: Record<string, { item?: Grezzo; lavori?: Grezzo; chat?: Grezzo; chatAlle?: number }>
+  /** Per id del bot. `chatAlle`: quando `bot chats` ha risposto l'ultima volta; `chatTutte`: gli si sono chieste anche le chat chiuse. */
+  perBot: Record<string, { item?: Grezzo; lavori?: Grezzo; chat?: Grezzo; chatAlle?: number; chatTutte?: boolean }>
   schede: Grezzo[]
   automazioni: Grezzo[]
   posta: Grezzo[]
@@ -783,7 +789,8 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     const suoServer = serverDi(b)
     const server = suoServer?.via && muti.has(suoServer.via) ? { ...suoServer, vecchio: true } : suoServer
     const dati = grezza.perBot[String(b.id)] ?? {}
-    const chat: Grezzo[] = dati.chat?.chats ?? []
+    // Con la vista «Chats» aperta si leggono anche le chat chiuse (`--all`): qui contano solo quelle aperte, come sempre.
+    const chat: Grezzo[] = (dati.chat?.chats ?? []).filter((c: Grezzo) => c?.closed !== true)
     for (const c of chat) chatDi.set(String(c.id), nome)
     const item = (dati.item?.items ?? []).map((i: Grezzo) => {
       const domanda = normaDomanda(i.question, casa)
@@ -1131,6 +1138,41 @@ export function normaMotore(stato: Grezzo, bots: (string | { nome: string; casa?
 /** Modello, sforzo, contesto e cache li sa solo il Motore: senza di lui mancano, e si dice. */
 const SENZA_MOTORE = { inSfondo: false, modello: '', sforzo: '', contesto: null, finestra: null, contestoPct: null, cacheScade: null } as const
 
+/** L'account di un agente, come lo porta la sua scheda. Niente finché la preferenza è spenta. */
+const contoDi = (g: AgenteScheda): { conto?: Conto } => (g.conto ? { conto: g.conto } : {})
+/** Il contesto di un agente dalla sua trascrizione, nei campi dell'Office. Niente, nemmeno un campo, finché la preferenza è spenta. */
+function misuraDi(g: AgenteScheda): Partial<Agente> {
+  const m = g.misura
+  if (!m) return {}
+  const home = g.home ? { home: true as const } : {}
+  if ('manca' in m) return { ctxManca: m.manca, ...home }
+  return { contesto: m.contesto, finestra: m.finestra, contestoPct: m.finestra ? Math.round((100 * m.contesto) / m.finestra) : null, ctxDa: 'trascrizione', ...home }
+}
+
+/**
+ * Il contesto (`contesto`) e l'account (`conto`) dalle trascrizioni per chi viene dal file di stato. Il file vince: chi il
+ * contesto ce l'ha non si tocca; l'account il file non lo dice mai. Gli altri si ritrovano tra gli agenti della CLI dal terminale; chi non ne ha uno, dalla cartella e dal nome della chat, se è
+ * uno solo.
+ */
+function conLeMisure(progetti: Progetto[], schede: Scheda[], vuole: { contesto: boolean; conto: boolean }): Progetto[] {
+  const vivi = schede.filter((s) => !s.server).flatMap((s) => s.agenti.filter((g) => g.misura || g.conto).map((g) => ({ g, cartella: s.percorso })))
+  const trova = (a: Agente): AgenteScheda | undefined => {
+    if (a.terminale) return vivi.find((v) => v.g.terminale === a.terminale)?.g
+    const nome = a.chat ?? a.nome, home = a.bot && NOME_HOME.test(nome)
+    const suoi = vivi.filter((v) => v.cartella === a.cartella && (home ? v.g.home : [v.g.scheda, v.g.titolo].some((t) => t && corto(t, 44) === corto(nome, 44))))
+    return suoi.length === 1 ? suoi[0].g : undefined
+  }
+  return progetti.map((p) => ({
+    ...p,
+    agenti: p.agenti.map((a) => {
+      const ctx = vuole.contesto && a.contesto === null && !a.ctxManca && !a.server, conto = vuole.conto && !a.conto
+      if (!ctx && !conto) return a
+      const g = a.server ? undefined : trova(a)
+      return { ...a, ...(ctx ? (g ? misuraDi(g) : { ctxManca: 'sessione' as const }) : {}), ...(conto ? { conto: g?.conto ?? { manca: a.server ? ('server' as const) : ('sessione' as const) } } : {}) }
+    })
+  }))
+}
+
 /**
  * Ufficio senza Motore: dalle schede della CLI. Stati sì, contesto e file toccati no. Nella casa di un bot
  * ogni chat è il bot (col suo nome, non col titolo della chat): poi `unAvatarPerBot` ne tiene una. Un
@@ -1150,6 +1192,7 @@ export function ufficioDaSchede(schede: Scheda[]): Progetto[] {
         bot,
         stato: g.stato === 'finito' ? 'fermo' : g.stato,
         dettaglio: g.cosaFa,
+        ...(g.detto ? { detto: g.detto } : {}),
         daSecondi: null,
         da: g.da,
         agente: nomeAgente(g.tipo),
@@ -1157,6 +1200,8 @@ export function ufficioDaSchede(schede: Scheda[]): Progetto[] {
         ...SENZA_MOTORE,
         // Modello e sforzo di un worker li dice anche la CLI (`orchestration worker-list` e `worker-show`).
         ...suCosaGira(g),
+        ...misuraDi(g),
+        ...contoDi(g),
         ruolo: g.worker ? 'worker' : '',
         inOrca: true,
         terminale: g.terminale,
@@ -1215,20 +1260,29 @@ function puoEssereLaHome(a: Agente, chat: Bot['chatHome'], scritto: number | nul
  */
 function conLaHome(avatar: Agente, sessioni: Agente[], chat: Bot['chatHome'], scritto: number | null): Agente {
   const candidate = sessioni.filter((a) => NOME_HOME.test(a.chat ?? '') && puoEssereLaHome(a, chat, scritto))
-  const home = candidate.length === 1 ? candidate[0] : null
+  // Con «show context use» la Home si sa anche dall'id (`bot chats`). Il file di stato resta il primo, se il numero lo porta.
+  const note = sessioni.filter((a) => a.home)
+  const home = candidate.length === 1 && (candidate[0].contesto !== null || !note.length) ? candidate[0] : note.length === 1 ? note[0] : candidate.length === 1 ? candidate[0] : null
+  const misurate = sessioni.some((a) => a.ctxDa || a.ctxManca)
+  const nome = (a: Agente): string => a.chat ?? (misurate ? a.scheda : '')
+  // La stessa chat può venire dal file di stato e dalla CLI: resta la riga del file.
+  const doppia = (a: Agente): boolean => a.chat === undefined && (Boolean(a.home) || sessioni.some((x) => x !== a && x.chat !== undefined && x.contesto !== null && corto(x.chat, 44) === corto(a.scheda, 44)))
   // Nel quadro non va mai un `undefined`: Orca rifiuta tutta la risposta. `da` è facoltativo, e il file di stato non lo dà.
   const altre = sessioni
-    .filter((a) => a !== home && a.contesto !== null && a.finestra !== null)
-    .map((a): AltraChat => ({ titolo: a.chat ?? '', stato: a.stato, daSecondi: a.daSecondi, da: a.da ?? null, contesto: a.contesto, finestra: a.finestra, contestoPct: a.contestoPct, terminale: a.terminale, cartella: a.cartella, ...(a.vecchio !== undefined ? { vecchio: a.vecchio } : {}), ...(a.server ? { server: a.server } : {}) }))
-  const { chat: _, ...resto } = avatar
+    .filter((a) => a !== home && ((a.contesto !== null && a.finestra !== null) || a.ctxDa || a.ctxManca) && !doppia(a))
+    .map((a): AltraChat => ({ titolo: nome(a), stato: a.stato, daSecondi: a.daSecondi, da: a.da ?? null, contesto: a.contesto, finestra: a.finestra, contestoPct: a.contestoPct, terminale: a.terminale, cartella: a.cartella, ...(a.vecchio !== undefined ? { vecchio: a.vecchio } : {}), ...(a.server ? { server: a.server } : {}), ...(a.ctxDa ? { ctxDa: a.ctxDa } : {}), ...(a.ctxManca ? { ctxManca: a.ctxManca } : {}) }))
+  const { chat: _, ctxDa: _da, ctxManca: _manca, home: _home, ...resto } = avatar
   return {
     ...resto,
     contesto: home?.contesto ?? null,
     finestra: home?.finestra ?? null,
     contestoPct: home?.contestoPct ?? null,
+    ...(home?.ctxDa ? { ctxDa: home.ctxDa } : {}),
+    ...(misurate && (home?.contesto ?? null) === null ? { ctxManca: home?.ctxManca ?? ('home' as const) } : {}),
     // Il numero di una Home non più aggiornata resta segnato anche se l'avatar è una chat che il file di stato non ha.
     ...(home?.vecchio !== undefined ? { vecchio: home.vecchio } : {}),
-    ...(altre.length ? { altreChat: altre } : {})
+    ...(altre.length ? { altreChat: altre } : {}),
+    ...(avatar.chat && !NOME_HOME.test(avatar.chat) ? { nonHome: true as const } : {})
   }
 }
 
@@ -1297,7 +1351,7 @@ export function ufficioFermo(motore: ParteMotore, schede: Scheda[] | null): Prog
       const vivo = trova(a)
       if (!vivo) return a.terminale ? [] : [{ ...invecchia(a), statoVecchio: true }]
       visti.add(vivo)
-      return [{ ...invecchia(a), stato: vivo.stato, dettaglio: vivo.dettaglio || a.dettaglio, da: vivo.da ?? null, agente: vivo.agente || a.agente, scheda: vivo.scheda, ruolo: vivo.ruolo || a.ruolo, ...conLaCli(a, vivo) }]
+      return [{ ...invecchia(a), stato: vivo.stato, dettaglio: vivo.dettaglio || a.dettaglio, ...(vivo.detto ? { detto: vivo.detto } : {}), da: vivo.da ?? null, agente: vivo.agente || a.agente, scheda: vivo.scheda, ruolo: vivo.ruolo || a.ruolo, ...conLaCli(a, vivo) }]
     })
   }))
   for (const p of vivi) {
@@ -1696,6 +1750,10 @@ export type Ingressi = {
   opzioni?: Opzioni
   /** Il file di stato facoltativo non è stato chiesto: quella fonte è spenta, non guasta. */
   motoreSpento?: boolean
+  /** «show context use» è acceso: gli agenti delle schede portano la loro `misura`. */
+  trascrizioni?: boolean
+  /** «show last recorded account» è acceso: l'account della Home Chat di ogni bot, per id. Gli agenti delle schede portano il loro. */
+  contiBot?: Map<string, Conto> | null
   /** Le animazioni sono spente nelle impostazioni. */
   fermo?: boolean
   /** Le prove della sandbox, vive e appena finite. Null o assente: su questa macchina la sandbox non c'è. */
@@ -1773,6 +1831,8 @@ export function componi(x: Ingressi): Quadro {
       })
     }))
   }
+  if (cli && motore && (x.trascrizioni || x.contiBot) && ufficioDa !== 'api') progetti = conLeMisure(progetti, cli.schede, { contesto: Boolean(x.trascrizioni), conto: Boolean(x.contiBot) })
+  if (x.contiBot) bot = bot.map((b) => ({ ...b, conto: x.contiBot!.get(b.id) ?? { manca: 'home' as const } }))
   // Gli agenti che ogni bot ha avviato: worker, agenti nei suoi spazi di lavoro, sub-agenti delle sue sessioni.
   bot = bot.map((b) => ({ ...b, ...figliDi(b, progetti, cli?.operai ?? []) }))
   const automazioni = cli?.automazioni ?? (x.api.automazioni ? normaAutomazioni(x.api.automazioni) : [])
@@ -1829,6 +1889,11 @@ export function componi(x: Ingressi): Quadro {
   const veri = new Set(bot.flatMap((b) => [liscio(b.nome), liscio(b.casa ?? '')]).filter(Boolean))
   // L'Office e i suoi conteggi: un avatar per bot. Attese, coda, figli e zone sono già fatti su tutte le sessioni.
   let ufficio = unAvatarPerBot(progetti, bot, x.adesso, motoreVivo ? motore!.aggiornato : null)
+  // Un bot è uno, con più chat: il suo account è quello della Home, come il contesto.
+  if (x.contiBot) {
+    const suoi = new Map(bot.map((b) => [b.nome.toLowerCase(), b.conto]))
+    ufficio = ufficio.map((p) => ({ ...p, agenti: p.agenti.map((a) => (a.bot ? { ...a, conto: suoi.get(a.nome.toLowerCase()) ?? { manca: 'home' as const } } : a)) }))
+  }
   const completo = EDIZIONE.completa?.(x, bot, ufficio)
   if (completo) ({ bot, progetti: ufficio } = completo)
   const agenti = ufficio.flatMap((p) => p.agenti)
@@ -1842,6 +1907,7 @@ export function componi(x: Ingressi): Quadro {
       cli: { ok: Boolean(cli) && !x.cli.errore, quando: x.cli.quando, errore: x.cli.errore, ...(cli?.parziale && !x.cli.errore ? { parziale: cli.parziale } : {}), ...(cli?.server?.length ? { server: cli.server.map(({ via, nome, letto, ok, zittoDa }) => ({ via, nome, letto, ok, ...(typeof zittoDa === 'number' ? { zittoDa } : {}) })) } : {}) },
       motore: { ok: motoreVivo, aggiornato: motore?.aggiornato ?? null, errore: x.motore.errore, spento: Boolean(x.motoreSpento), ...(agenti.some((a) => a.vecchio !== undefined) ? { ultimi: true } : {}) },
       ufficioDa,
+      ...(x.trascrizioni ? { trascrizioni: true as const } : {}),
       incrociDisponibili: ufficioDa === 'motore' && motoreVivo
     },
     conteggi: {
@@ -1857,7 +1923,8 @@ export function componi(x: Ingressi): Quadro {
     botInArrivo: x.botInArrivo.filter((n, i, tutti) => liscio(n) && !veri.has(liscio(n)) && tutti.findIndex((m) => liscio(m) === liscio(n)) === i),
     automazioni,
     messaggi: cli?.messaggi ?? [],
-    schede: cli?.schede ?? [],
+    // `detto` sta già sugli agenti di `progetti`: due copie sarebbero due posti da cui toglierlo.
+    schede: (cli?.schede ?? []).map((s) => (s.agenti.some((g) => g.detto) ? { ...s, agenti: s.agenti.map(({ detto: _, ...g }) => g) } : s)),
     progetti: ufficio,
     incroci: motoreVivo ? (motore?.incroci ?? []) : [],
     zone: [...zone.entries()].map(([percorso, chi]) => ({ percorso, agenti: chi }))

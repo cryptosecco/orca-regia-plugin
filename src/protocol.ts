@@ -7,6 +7,8 @@ export type AgenteScheda = {
   /** Il nome della conversazione, cioè della scheda del terminale. */
   scheda: string
   cosaFa: string
+  /** L'inizio dell'ultima cosa che ha detto, quando `cosaFa` è vuoto. Assente finché «show the text of each chat» è spento. */
+  detto?: string
   da: number | null
   worker: boolean
   terminale: string | null
@@ -14,7 +16,35 @@ export type AgenteScheda = {
   modello?: string
   /** Lo sforzo con cui Orca l'ha avviato, da `orchestration worker-show` (`xhigh`). Assente: non si sa. */
   sforzo?: string
+  /** Il contesto in uso, dalla trascrizione. Assente finché «show context use» è spento. */
+  misura?: Misura
+  /** È la Home Chat del suo bot, come dice `bot chats`. Solo insieme a `misura`. */
+  home?: true
+  /** L'ultimo account di Claude registrato. Assente finché «show last recorded account» è spento. */
+  conto?: Conto
 }
+
+/**
+ * Perché di una chat non si sa l'account (`T.conto.why`): i primi come `SenzaMisura`; la trascrizione non dice di chi è; Orca
+ * non ha un account di quell'organizzazione; ne ha più d'uno, o ci lavora più d'una persona; l'elenco degli account non arriva.
+ */
+export type SenzaConto = 'programma' | 'server' | 'cronologia' | 'sessione' | 'ambigua' | 'trascrizione' | 'titolare' | 'sconosciuto' | 'condivisa' | 'elenco' | 'attesa' | 'home'
+/**
+ * L'ultimo account di Claude registrato per una chat. Di certo c'è solo l'organizzazione: `sigla` è il suo nome corto (vuota se
+ * non ne ha uno da mostrare, o se due si chiamano uguale), `org` quello intero, per il fumetto. `nome` ed `email` sono
+ * dell'unico account che Orca ha lì: chi ha usato la chat non è detto che sia quella persona. O il motivo per cui manca.
+ */
+export type Conto = { sigla: string; nome: string; email: string; org: string } | { manca: SenzaConto }
+
+/**
+ * Perché di un agente non c'è il contesto (il pannello lo dice a parole, `T.contesto.why`): è un altro programma; sta su un
+ * server; la cronologia di Orca non risponde, o non ha la sua sessione; ce n'è più d'una; la trascrizione non si trova;
+ * dopo una compattazione non ha ancora risposto; non ha ancora risposto; l'ultima risposta è troppo indietro; non si è ancora
+ * letto; di un bot, non si vede una sua Home.
+ */
+export type SenzaMisura = 'programma' | 'server' | 'cronologia' | 'sessione' | 'ambigua' | 'trascrizione' | 'compattata' | 'nessuna' | 'lontana' | 'attesa' | 'home'
+/** I token nel contesto dell'ultima risposta e la finestra del suo modello (null: non si sa, e non si dà una percentuale). O il motivo per cui mancano. */
+export type Misura = { contesto: number; finestra: number | null } | { manca: SenzaMisura }
 
 export type Scheda = {
   progetto: string
@@ -120,6 +150,8 @@ export type Bot = {
   /** In Orca ha un'immagine caricata che da qui non si può leggere (sta su un altro computer, o il file manca): porta le iniziali. */
   fotoManca?: true
   inPausa: boolean
+  /** L'ultimo account di Claude registrato per la sua Home Chat. Solo con «show last recorded account» acceso. */
+  conto?: Conto
   /** Il tipo di agente del bot, in parole («Claude Code»). Vuoto: non si sa. */
   agente: string
   specialita: string
@@ -146,7 +178,7 @@ export type Bot = {
     creaBot?: OffertaBot
     /** Il titolo della chat dell'item, solo per una voce con `creaBot`: un indizio nell'avviso. */
     chatTitolo?: string
-    /** L'id della chat dell'item, quando Orca lo dà: è quella che «answer in <bot>'s chat» apre. */
+    /** L'id della chat da cui viene l'item. Assente: Orca non la dice, e vale la Home. */
     chat?: string
     /** `agente`, `modello` e `sforzo`: del worker della consegna, da `orchestration worker-list` e `worker-show`. Assenti: non si sa. */
     consegne: { titolo: string; stato: string; inizio: number | null; fine: number | null; esito: string; agente?: string; modello?: string; sforzo?: string }[]
@@ -200,6 +232,8 @@ export type Agente = {
   bot: boolean
   stato: string
   dettaglio: string
+  /** L'inizio dell'ultima cosa che ha detto: si mostra dove `dettaglio` è vuoto. Assente finché «show the text of each chat» è spento. */
+  detto?: string
   daSecondi: number | null
   da?: number | null
   /** Il tipo di agente in parole («Claude Code», «Grok», «Codex»). Vuoto: non si sa. */
@@ -216,6 +250,14 @@ export type Agente = {
   contesto: number | null
   finestra: number | null
   contestoPct: number | null
+  /** Quei numeri vengono dalla trascrizione, non dal file di stato: `vecchio` non parla di loro. */
+  ctxDa?: 'trascrizione'
+  /** Con «show context use» acceso: perché mancano. */
+  ctxManca?: SenzaMisura
+  /** Solo con «show context use» acceso, e solo sulle sessioni: è la Home del suo bot. L'avatar dell'Office non lo porta. */
+  home?: true
+  /** Solo con «show last recorded account» acceso. Di un bot è quello della sua Home Chat. */
+  conto?: Conto
   /** Quando scade la cache del prompt (ms). Nel passato: è fredda. Null: manca. */
   cacheScade: number | null
   ruolo: string
@@ -249,10 +291,12 @@ export type Agente = {
    * `contestoPct` dell'avatar sono invece quelli della sua Home, o mancano se non si sa quale sia.
    */
   altreChat?: AltraChat[]
+  /** Solo sull'avatar di un bot che, dal nome che le dà il file di stato, mostra una chat che non è la Home: con o senza un terminale. */
+  nonHome?: true
 }
 
 /** Una sessione di un bot che non è la sua Home (o che non si sa se lo sia), per leggerne la finestra a parte. */
-export type AltraChat = Pick<Agente, 'stato' | 'daSecondi' | 'da' | 'contesto' | 'finestra' | 'contestoPct' | 'terminale' | 'cartella' | 'vecchio' | 'server'> & {
+export type AltraChat = Pick<Agente, 'stato' | 'daSecondi' | 'da' | 'contesto' | 'finestra' | 'contestoPct' | 'terminale' | 'cartella' | 'vecchio' | 'server' | 'ctxDa' | 'ctxManca'> & {
   /** Il nome della sessione nel file di stato. Vuoto: non ne ha. */
   titolo: string
 }
@@ -330,7 +374,7 @@ export type VoceCoda = {
   creaBot?: OffertaBot
   /** Il titolo della chat dell'item, solo per una voce con `creaBot`: un indizio nell'avviso. */
   chatTitolo?: string
-  /** L'id della chat dell'item, quando Orca lo dà: è quella che «answer in <bot>'s chat» apre. Senza: la Home del bot. */
+  /** L'id della chat da cui viene l'item: è lì che porta «answer in …'s chat». Assente: la Home del bot. */
   chat?: string
   /** Il server abbinato di quel bot, e quindi dell'item. Senza: questo computer. */
   server?: ServerDiBot
@@ -369,6 +413,8 @@ export type Fonti = {
    */
   motore: { ok: boolean; aggiornato: number | null; errore: string | null; spento: boolean; ultimi?: boolean }
   ufficioDa: 'motore' | 'cli' | 'api' | 'niente'
+  /** «show context use» è acceso: chi non ha il contesto dal file di stato lo prende dalla sua trascrizione. */
+  trascrizioni?: true
   incrociDisponibili: boolean
 }
 
@@ -478,9 +524,56 @@ export type EsitoRegola = { bot: string; nome: string; stato: 'inviata' | 'gia' 
 /** Quello che il pannello sa delle regole da mandare: una per bot, e l'impronta dell'insieme (la conferma deve portarla uguale). */
 export type AnteprimaRegole = { impronta: string; regole: RegolaPerBot[] }
 
+/** Lo stato di una chat nella vista «Chats», con le parole del resto del quadro. */
+export type StatoChat = 'aspetta te' | 'al lavoro' | 'errore' | 'finito' | 'fermo'
+/** Perché una chat ha quello stato: la regola che è valsa. Il pannello la dice a parole (`T.chat.perche`). */
+export type PercheChat = 'risposta' | 'worker' | 'item' | 'risponde' | 'workerAlLavoro' | 'turnoFallito' | 'workerFallito' | 'nonLetto' | 'daPoco' | 'ferma' | 'senzaRiquadro' | 'chiusa'
+/** Una riga della vista «Chats»: una chat di un bot, o un agente fuori dalle case dei bot. */
+export type RigaChat = {
+  chiave: string
+  genere: 'chat' | 'agente'
+  /** Vuoto: la Home, o una chat appena nata che non ha ancora un titolo. */
+  titolo: string
+  home: boolean
+  stato: StatoChat
+  perche: PercheChat
+  /** Quanti (worker o item), quando il perché li conta; altrimenti 0. */
+  n: number
+  quando: number | null
+  /** Il programma, a parole («Claude Code»). */
+  agente: string
+  /** I worker che questa chat ha avviato. */
+  worker: { lavorano: number; aspettano: number; falliti: number }
+  /** I suoi item che aspettano una risposta. */
+  item: number
+  /** Il bot della chat; vuoto per un agente. */
+  bot: string
+  /** Per un agente avviato da un bot: il nome di quel bot. */
+  via: string
+  progetto: string
+  scheda: string
+  server?: string
+  /** I campi in più, solo se accesi in «[ prefs ]» e solo se si sanno: l'id del modello, e i token usati in tutto. */
+  modello?: string
+  token?: number
+  /** Anche questo solo se acceso: l'inizio dell'ultima risposta o, in una chat di un bot che non ne ha, dell'ultima richiesta. */
+  anteprima?: string
+  /** L'ultimo account di Claude registrato, o perché non si sa. Solo con «show last recorded account» acceso. */
+  conto?: Conto
+  /** Un agente con la sua sessione, in un terminale di questo computer: lo si può chiudere (`regia.chiudi`). Mai una chat. */
+  chiudibile?: true
+  apri: Bersaglio
+}
+export type BotConChat = { id: string; nome: string; inPausa: boolean; stato: StatoChat; quando: number | null; aperte: RigaChat[]; chiuse: RigaChat[] }
+export type ProgettoConChat = { nome: string; stato: StatoChat; quando: number | null; aperte: RigaChat[] }
+/** Quello che mostra la vista «Chats». */
+export type ElencoChat = { quando: number; bot: BotConChat[]; progetti: ProgettoConChat[] }
+
 export type Quadro = {
   /** Quando è cominciato il giro che ha fatto questo quadro. */
   quando: number
+  /** Quante chat aspettano chi usa il pannello, con le regole della vista «Chats»: il numero sulla sua scheda. */
+  chatInAttesa?: number
   /**
    * Quanto è durato quel giro (ms), quando ha letto la CLI e non è stato istantaneo. Dove la CLI è lenta un giro dura decine
    * di secondi: il pannello aspetta di conseguenza prima di dire «Not updating». Assente: non si sa, o niente.
@@ -552,8 +645,21 @@ declare module 'orca' {
     'regia.quadro': { output: Quadro }
     /** Rilegge adesso tutte le fonti (senza sovrapporsi a un giro in corso). */
     'regia.aggiorna': { output: Quadro }
-    /** Porta Orca su una scheda o su un terminale. Non scrive niente. */
-    'regia.apri': { input: Bersaglio; output: { aperto: boolean; come?: 'terminale' | 'scheda' | 'chat'; motivo?: string } }
+    /** Porta Orca su una chat di un bot, su una scheda o su un terminale. Non scrive a nessuno; una chat chiusa si riapre. */
+    'regia.apri': { input: Bersaglio; output: { aperto: boolean; come?: 'chat' | 'terminale' | 'scheda'; motivo?: string } }
+    /**
+     * Le righe della vista «Chats». Finché il pannello le chiede (a ogni quadro nuovo, con la vista aperta) i giri leggono
+     * anche le chat chiuse e chi ha avviato ogni worker. Non scrive niente.
+     */
+    'regia.chat': { output: ElencoChat }
+    /**
+     * Chiude il terminale di un agente della vista «Chats», per la `chiave` della sua riga, in due passi. Senza `conferma`
+     * non chiude niente: dà la conferma da rimandare, che vale un minuto, una volta sola, per quell'agente com'è adesso
+     * (`lavora`: sta lavorando). Con quella, il worker ritrova agente e terminale da Orca e chiude solo se l'agente non è
+     * cambiato; una chat non si chiude mai. `incerto`: il comando è partito e Orca non ha risposto, quindi il terminale può
+     * essersi chiuso o no.
+     */
+    'regia.chiudi': { input: { chiave: string; conferma?: string }; output: { chiuso: boolean; conferma?: string; lavora?: boolean; incerto?: true; motivo?: string } }
     /** L'immagine caricata di un bot (per id), tra quelle già lette dalle case dei bot. Null: non ne ha. */
     'regia.foto': { input: { bot: string }; output: { impronta: string; url: string } | null }
     /**

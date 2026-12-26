@@ -12,20 +12,28 @@
 // bot della gerarchia un messaggio di stato con la sua regola (`regola`, `mandaRegola`), una volta sola per regola.
 // Non tocca i file dei bot.
 //
+// Una terza, che non scrive a nessuno: aprire la chat di un bot su cui si è premuto (`chatApri`, `apriChat`). Mostra
+// la sua scheda in Orca, davanti; una chat chiusa la riapre. Parte solo da un clic.
+//
+// Una quarta, che ferma qualcosa: chiudere il terminale di un agente della vista «Chats» (`terminali`, `chiudi`,
+// `chiudiTerminaleDi`). Parte solo da un clic con conferma, un terminale per volta, e mai per una chat.
+//
 // Una sola lettura fuori da lì, e solo se `bot list` dà almeno un bot su un server abbinato: il `localStorage` dell'app
 // di Orca (`depositoOrca`), per la foto profilo di quei bot, che la CLI non dà. Ne escono id, nome e avatar; niente altro.
 //
 // I server Orca abbinati sono spenti finché non si accendono dal menu «Paired servers» del pannello. Accesi, lo stesso
 // elenco di comandi va anche a loro (`--environment <nome>`): quello che riguarda un bot, letture e scelte, va al
 // computer dove quel bot vive, o non parte.
+import { normaConti, type ContoNoto } from './conti'
 import { EDIZIONE } from './edizione'
 import { execFile } from 'node:child_process'
-import { watch } from 'node:fs'
-import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises'
+import { constants, watch } from 'node:fs'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { botDeiServer, INIZIO_CHIAVI, soloBotDeiServer, vociDelRegistro, vociDellaTabella, type BotDiServer, type Voce } from './deposito'
-import { avatarDi, botUnici, ID_CHAT, leggiAgente, leggiSforzo, NOME_SERVER, OGGETTO_REGOLA, oggettoScelta, serverDi, serverLetto, serverNoti, type CliGrezza, type FotoBot, type FotoSua, type ServerNoto, type SforzoWorker, type StatoLetto } from './norma'
+import { avatarDi, botUnici, ID_CHAT, idChatNudo, leggiAgente, leggiSforzo, NOME_SERVER, OGGETTO_REGOLA, oggettoScelta, serverDi, serverLetto, serverNoti, type CliGrezza, type FotoBot, type FotoSua, type ServerNoto, type SforzoWorker, type StatoLetto } from './norma'
+import { agenteDaChiudere, daLegare, inUnTerminale, leggiLegame, type LegameWorker } from './chat'
 import type { SceltaInviata } from './protocol'
 
 /** Gli unici comandi che il plugin lancia. `{bot}` è l'id di un bot preso da `bot list`: il nome può cambiare e portare un'emoji, l'id no. */
@@ -34,6 +42,8 @@ export const COMANDI = {
   item: ['bot', 'item', 'list', '--bot', '{bot}'],
   lavori: ['bot', 'work', 'list', '--bot', '{bot}'],
   chat: ['bot', 'chats', '--bot', '{bot}'],
+  // Anche le chat chiuse: al posto di `chat`, solo mentre la vista «Chats» del pannello è aperta.
+  chatTutte: ['bot', 'chats', '--all', '--bot', '{bot}'],
   schede: ['worktree', 'ps', '--limit', '300'],
   automazioni: ['automations', 'list'],
   posta: ['orchestration', 'inbox', '--limit', '40', '--full'],
@@ -43,8 +53,18 @@ export const COMANDI = {
   // `launch.effective` della risposta. In sottofondo, una volta per consegna, solo per le consegne di questo computer che
   // `worker-list` elenca con l'agente (vedi `chiediSforzi`).
   sforzo: ['orchestration', 'worker-show', '--dispatch', '{consegna}', '--full'],
+  // Chi ha avviato la consegna di un compito e chi ci lavora (`{compito}`, un id dato da `worker-list`). In sottofondo, solo
+  // mentre la vista «Chats» è aperta, e solo per i worker accesi o falliti (vedi `chiediLegami`).
+  legame: ['orchestration', 'dispatch-show', '--task', '{compito}'],
+  // I terminali di una cartella (`{scheda}`, `path:<percorso>` dato da `worktree ps`) e la chiusura di uno (`{terminale}`, il
+  // suo handle dato da `terminal list` un attimo prima): solo dalla vista «Chats», dopo la conferma.
+  terminali: ['terminal', 'list', '--worktree', '{scheda}'],
+  chiudi: ['terminal', 'close', '--terminal', '{terminale}'],
   // Un item della coda letto un attimo prima di mandare una scelta: la domanda è ancora quella? `{item}` è il suo numero.
   item1: ['bot', 'item', 'show', '{item}'],
+  // Gli account di Claude che Orca conosce, per dire su quale gira una chat: solo con «show last recorded account» acceso e un
+  // pannello aperto. Mai `account select`, `add` o `rm`.
+  conti: ['account', 'list', '--agent', 'claude'],
   // Un clic su «open chat» o «answer in <bot>'s chat»: dà a quella chat (`{chat}`, un id di `bot chats` o di un item) la sua
   // linguetta nella casa del bot `{bot}` e la porta davanti. Non manda niente al bot. Solo da un clic, mai da un giro.
   chatApri: ['bot', 'chats', 'open', '{chat}', '--bot', '{bot}', '--focus'],
@@ -64,6 +84,8 @@ export type NomeComando = keyof typeof COMANDI
 export const ID_BOT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 /** L'id di una consegna come lo dà `worker-list` (`ctx_…`): lettere, cifre, `_` e `-`, mai un `-` in testa. Solo così entra in un comando. */
 export const ID_CONSEGNA = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
+/** L'handle di un terminale come lo dà `terminal list` (`term_…`). Solo così entra in un comando. */
+export const ID_TERMINALE = /^term_[A-Za-z0-9_-]{1,100}$/
 /** Dove Orca mette la sua CLI su macOS: solo lì si prova, dopo il percorso delle impostazioni e prima di `orca` nel PATH. */
 export const ORCA_APP = '/Applications/Orca.app/Contents/Resources/bin/orca'
 /** La macchina su cui gira il worker, per quanto serve a trovare la CLI. Le prove ne passano una finta. */
@@ -189,12 +211,14 @@ export type Dipendenze = {
   leggiFile: (percorso: string) => Promise<string>
   /** I nomi dentro una cartella. */
   elenca: (cartella: string) => Promise<string[]>
-  /** Cos'è un percorso, senza seguire i collegamenti: un collegamento simbolico non è un file. */
-  stato: (percorso: string) => Promise<{ file: boolean; byte: number; modificato: number }>
+  /** Cos'è un percorso, senza seguire i collegamenti: un collegamento simbolico non è un file. `nodo`: quale file è (un altro messo al suo posto ne ha uno diverso); vuoto se il file system non lo dice. `impronta`: di solito cambia a ogni scrittura, anche se misura e ora di modifica restano uguali; dove l'ora del cambio è grossolana può non cambiare. */
+  stato: (percorso: string) => Promise<{ file: boolean; byte: number; modificato: number; nodo: string; impronta: string }>
   /** Il percorso vero, con i collegamenti risolti. */
   vero: (percorso: string) => Promise<string>
   /** I byte di un file normale, al massimo `massimo`: uno più grande è un errore e non viene letto. */
   leggiByte: (percorso: string, massimo: number) => Promise<Uint8Array>
+  /** Gli ultimi `massimo` byte di un file normale, tutti e della stessa versione, e com'era: quanti byte in tutto, e la sua `impronta`, la stessa di `stato`. `nodo`: quello dato da `stato`; un file aperto che ne ha un altro non si legge. */
+  leggiFondo: (percorso: string, massimo: number, nodo: string) => Promise<Fondo>
   dopo: (ms: number, fn: () => void) => { annulla: () => void }
   /**
    * Tiene d'occhio una cartella (non quelle dentro): `cambia` riceve il nome di quello che è cambiato,
@@ -220,7 +244,10 @@ export type LinguaCondivisa = {
 }
 
 /**
- * L'ambiente per la CLI. Orca avvia il worker con un ambiente ridotto, e su Windows in quell'ambiente
+ * L'ambiente per la CLI, senza le variabili che la mandano altrove: un comando del plugin è per questo computer, o dice il suo
+ * server con `--environment <nome>`. Non si usa `--environment local`, che le CLI più vecchie possono non avere.
+ *
+ * Orca avvia il worker con un ambiente ridotto, e su Windows in quell'ambiente
  * non ci sono APPDATA né LOCALAPPDATA: la CLI senza APPDATA non trova il runtime di Orca, e risponde
  * `runtime_unavailable` a ogni comando. Qui si rimmettono, se mancano; tutto il resto resta com'è.
  */
@@ -229,7 +256,10 @@ export function envPerLaCli(
   casa = homedir(),
   sistema = process.platform
 ): Record<string, string | undefined> {
-  const env = { ...ambiente }
+  // Con una di queste la CLI va su un altro computer quando il comando non dice quale: Orca avviato da un terminale che le ha le
+  // passerebbe a ogni comando del plugin, e «chiudi questo terminale» finirebbe su un server. Su Windows i nomi valgono
+  // comunque siano scritti.
+  const env = Object.fromEntries(Object.entries(ambiente).filter(([nome]) => !/^ORCA_(ENVIRONMENT|PAIRING_CODE|REMOTE_PAIRING)$/i.test(nome)))
   if (sistema === 'win32') {
     env.APPDATA ??= win32.join(casa, 'AppData', 'Roaming')
     env.LOCALAPPDATA ??= win32.join(casa, 'AppData', 'Local')
@@ -256,6 +286,53 @@ export function cliDiWindows(
   ]
   return [...new Set(basi.filter((b): b is string => Boolean(b)).map((b) => win32.join(b, 'bin', 'orca.exe')))]
 }
+
+type StatoGrande = { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }
+/** Quale file è. Vuoto: un file system che non dà un numero ai file (dà zero) farebbe sembrare lo stesso due file qualunque. */
+const nodoDi = (s: StatoGrande): string => (s.ino === 0n ? '' : `${s.dev}:${s.ino}`)
+/** L'ora del cambio (`ctime`) la mette il sistema: chi riscrive un file può rimettere l'ora di modifica, non quella. Ma non è unica: con un orologio grossolano due scritture vicine hanno la stessa. */
+const improntaDi = (s: StatoGrande): string => `${nodoDi(s)}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`
+
+/** Quello che serve di un file aperto: `FileHandle` di Node lo è. */
+export type FileAperto = {
+  stat: (opzioni: { bigint: true }) => Promise<StatoGrande & { isFile: () => boolean }>
+  read: (buffer: Uint8Array, dove: number, quanti: number, da: number) => Promise<{ bytesRead: number }>
+}
+export type Fondo = { fondo: Uint8Array; byte: number; impronta: string }
+
+/** `quanti` byte a partire da `da`: una lettura sola può darne meno. Null: il file finisce prima. */
+async function byteDi(f: Pick<FileAperto, 'read'>, da: number, quanti: number): Promise<Buffer | null> {
+  const buffer = Buffer.alloc(quanti)
+  for (let letti = 0; letti < quanti; ) {
+    const { bytesRead } = await f.read(buffer, letti, quanti - letti, da + letti)
+    if (bytesRead <= 0) return null
+    letti += bytesRead
+  }
+  return buffer
+}
+
+/** Quante volte si rilegge un fondo che cambia mentre lo si legge. */
+const PROVE_FONDO = 3
+/**
+ * Gli ultimi `massimo` byte di un file già aperto (`leggiFondo`). Se durante la lettura il file cambia o si accorcia, quei byte
+ * possono essere metà di prima e metà di dopo: si buttano e si rilegge; se continua a cambiare è un errore.
+ */
+export async function fondoDi(f: FileAperto, massimo: number, nodo: string): Promise<Fondo> {
+  let s = await f.stat({ bigint: true })
+  if (!s.isFile()) throw new Error('not a regular file')
+  // Tra il controllo del percorso e l'apertura una cartella può essere diventata un collegamento: allora questo è un altro file.
+  if (nodo && nodoDi(s) !== nodo) throw new Error('not the file that was checked')
+  for (let prova = 0; prova < PROVE_FONDO; prova++) {
+    const byte = Number(s.size), quanti = Math.min(byte, massimo), impronta = improntaDi(s)
+    const fondo = await byteDi(f, byte - quanti, quanti)
+    s = await f.stat({ bigint: true })
+    if (fondo && improntaDi(s) === impronta) return { fondo, byte, impronta }
+  }
+  throw new Error('the file keeps changing')
+}
+
+/** Aprire una pipe senza nessuno che scrive aspetta per sempre, e tiene fermo un thread: così si apre subito, e poi si vede che non è un file. Windows non ha questo segno. */
+const SENZA_ATTESA = constants.O_NONBLOCK ?? 0
 
 export function dipendenzeVere(): Dipendenze {
   return {
@@ -290,21 +367,40 @@ export function dipendenzeVere(): Dipendenze {
         figlio.stdin?.on('error', () => {})
         figlio.stdin?.end(ingresso)
       }),
-    leggiFile: (percorso) => readFile(percorso, 'utf8'),
+    leggiFile: async (percorso) => {
+      // Un collegamento qui va bene: il file di stato può esserlo.
+      const f = await open(percorso, constants.O_RDONLY | SENZA_ATTESA)
+      try {
+        if (!(await f.stat()).isFile()) throw new Error('not a regular file')
+        return await f.readFile('utf8')
+      } finally {
+        await f.close()
+      }
+    },
     elenca: (cartella) => readdir(cartella),
     stato: async (percorso) => {
-      const s = await lstat(percorso)
-      return { file: s.isFile(), byte: s.size, modificato: Math.round(s.mtimeMs) }
+      const s = await lstat(percorso, { bigint: true })
+      return { file: s.isFile(), byte: Number(s.size), modificato: Math.round(Number(s.mtimeNs) / 1e6), nodo: nodoDi(s), impronta: improntaDi(s) }
     },
     vero: (percorso) => realpath(percorso),
     leggiByte: async (percorso, massimo) => {
-      const f = await open(percorso, 'r')
+      const f = await open(percorso, constants.O_RDONLY | SENZA_ATTESA)
       try {
         // La misura si rilegge sul file aperto: tra il controllo e la lettura non può cambiare sotto.
         const s = await f.stat()
         if (!s.isFile() || s.size > massimo) throw new Error('file too large or not a regular file')
-        const { bytesRead, buffer } = await f.read(Buffer.alloc(s.size), 0, s.size, 0)
-        return buffer.subarray(0, bytesRead)
+        const byte = await byteDi(f, 0, s.size)
+        if (!byte) throw new Error('the file got shorter while it was read')
+        return byte
+      } finally {
+        await f.close()
+      }
+    },
+    leggiFondo: async (percorso, massimo, nodo) => {
+      // Un file che nel frattempo è diventato un collegamento non si apre (Windows non ha questo segno: lì vale il controllo di prima).
+      const f = await open(percorso, constants.O_RDONLY | SENZA_ATTESA | (constants.O_NOFOLLOW ?? 0))
+      try {
+        return await fondoDi(f, massimo, nodo)
       } finally {
         await f.close()
       }
@@ -339,6 +435,9 @@ export function argomentiDi(comando: NomeComando, bot?: string, server?: string)
   // `item1`, `scelta` e `sceltaChat` hanno i loro controlli: passano solo da `argomentiCon`; `sforzo` da `argomentiSforzo`; `regola` da `argomentiRegola`.
   if (modello.includes('{item}') || modello.includes('{oggetto}')) throw new Error(`${comando} needs argomentiCon`)
   if (comando === 'regola') throw new Error('regola needs argomentiRegola')
+  if (modello.includes('{compito}')) throw new Error(`${comando} needs argomentiLegame`)
+  if (modello.includes('{scheda}')) throw new Error(`${comando} needs argomentiTerminali`)
+  if (modello.includes('{terminale}')) throw new Error(`${comando} needs argomentiChiudi`)
   if (modello.includes('{consegna}')) throw new Error(`${comando} needs argomentiSforzo`)
   if (modello.includes('{chat}')) throw new Error(`${comando} needs argomentiChat`)
   if (modello.includes('{bot}')) {
@@ -352,6 +451,24 @@ export function argomentiDi(comando: NomeComando, bot?: string, server?: string)
 export function argomentiSforzo(consegna: string): string[] {
   if (!ID_CONSEGNA.test(consegna)) throw new Error('invalid dispatch id for sforzo')
   return [...COMANDI.sforzo.map((a) => (a === '{consegna}' ? consegna : a)), '--json']
+}
+
+/** Gli argomenti di `legame` (`dispatch-show`) per il compito `compito`: un id che non è un id lo ferma. */
+export function argomentiLegame(compito: string): string[] {
+  if (!ID_CONSEGNA.test(compito)) throw new Error('invalid task id for legame')
+  return [...COMANDI.legame.map((a) => (a === '{compito}' ? compito : a)), '--json']
+}
+
+/** Gli argomenti di `terminali`, per la cartella `percorso`: un percorso su più righe, o che non comincia da una radice, lo ferma. */
+export function argomentiTerminali(percorso: string): string[] {
+  if (!inUnTerminale({ paneKey: 'a:b' }, { path: percorso })) throw new Error('invalid path for terminali')
+  return [...COMANDI.terminali.map((a) => (a === '{scheda}' ? `path:${percorso}` : a)), '--json']
+}
+
+/** Gli argomenti di `chiudi`, per un terminale solo: mai `--all`, mai `--tab`. */
+export function argomentiChiudi(terminale: string): string[] {
+  if (!ID_TERMINALE.test(terminale)) throw new Error('invalid terminal handle for chiudi')
+  return [...COMANDI.chiudi.map((a) => (a === '{terminale}' ? terminale : a)), '--json']
 }
 
 export { ID_CHAT }
@@ -368,7 +485,7 @@ export type EsitoChat = { aperta: true; attiva: boolean } | { aperta: false; mot
 
 /**
  * Apre una chat di un bot con la CLI, un tentativo solo. `server`: il bot vive su quel server abbinato, e il comando va lì.
- * Vale solo una risposta che nomina la chat aperta (`chatId`): un'Orca che non ha ancora questo comando può rispondere
+ * Vale solo una risposta che nomina la chat chiesta (`chatId`): un'Orca che non ha ancora questo comando può rispondere
  * altro, o dire di no, e allora chi chiama ripiega sulla casa del bot.
  */
 export async function apriChat(dip: Dipendenze, eseguibile: string, x: { bot: string; chat: string; server?: string }): Promise<EsitoChat> {
@@ -381,6 +498,9 @@ export async function apriChat(dip: Dipendenze, eseguibile: string, x: { bot: st
   }
   if (!dati?.ok) return { aperta: false, motivo: motivoCorto(dati?.error?.message ?? dati?.error?.code ?? 'Orca refused') }
   if (typeof dati.result?.chatId !== 'string') return { aperta: false, motivo: 'this Orca cannot open a chat by its id yet (the command is `orca bot chats open`)' }
+  // Orca ripete l'id chiesto, col prefisso o senza: vuoto, malformato o di un'altra chat non dice che questa si è aperta.
+  const aperta = idChatNudo(dati.result.chatId)
+  if (!aperta || aperta !== idChatNudo(x.chat)) return { aperta: false, motivo: 'the answer of Orca does not name this chat' }
   return { aperta: true, attiva: dati.result.focused === true }
 }
 
@@ -590,8 +710,13 @@ export type MemoriaCli = {
   sforziInVolo: Set<string>
   /** Le consegne la cui `worker-show` non ha risposto (scadenza, CLI che non c'è, risposta guasta), e quando: si riprovano dopo `RIPROVA_SFORZO_MS`. */
   sforziFalliti: Map<string, number>
+  /** Chi ha avviato ogni consegna (`dispatch-show`), per id della consegna e com'era il suo stato quando lo si è chiesto. `null`: la risposta non lo dice. */
+  legami: Map<string, { stato: string; legame: LegameWorker | null }>
+  /** Le consegne di cui lo si sta chiedendo adesso, e quelle che non hanno risposto (e quando). */
+  legamiInVolo: Set<string>
+  legamiFalliti: Map<string, number>
 }
-export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0, ultima: null, lista: null, sonda: null, lenti: {}, posti: {}, muti: {}, zitti: {}, sentiti: {}, noti: [], deiServer: [], assenti: [], sforzi: new Map(), sforziInFila: [], sforziInVolo: new Set(), sforziFalliti: new Map() })
+export const memoriaCli = (): MemoriaCli => ({ buono: null, grezza: null, turno: 0, ultima: null, lista: null, sonda: null, lenti: {}, posti: {}, muti: {}, zitti: {}, sentiti: {}, noti: [], deiServer: [], assenti: [], sforzi: new Map(), sforziInFila: [], sforziInVolo: new Set(), sforziFalliti: new Map(), legami: new Map(), legamiInVolo: new Set(), legamiFalliti: new Map() })
 
 /** Quante `worker-show` insieme, al massimo: ognuna costa più di mezzo secondo, e non deve pesare sui giri. */
 export const SFORZI_INSIEME = 2
@@ -659,6 +784,43 @@ export function chiediSforzi(dip: Dipendenze, eseguibile: string, mem: MemoriaCl
 /** Le risposte arrivate finora, per id della consegna: anche quelle senza sforzo, che dicono se la consegna ha lanciato il worker. */
 const sforziNoti = (mem: MemoriaCli): Record<string, SforzoWorker> => Object.fromEntries([...mem.sforzi].filter((x): x is [string, SforzoWorker] => x[1] !== null))
 
+/** Di quante consegne si chiede chi le ha avviate, al massimo: le prime che `worker-list` elenca tra quelle accese o fallite. */
+export const MASSIMO_LEGAMI = 40
+
+/**
+ * Chi ha avviato i worker, per la vista «Chats»: in sottofondo come lo sforzo, al massimo `SFORZI_INSIEME` domande insieme,
+ * e quello che arriva entra nelle righe dal giro dopo. Una consegna si richiede solo quando cambia stato (allora può avere
+ * un'ora di fine), o un minuto dopo una domanda rimasta senza risposta. Solo i worker di questo computer.
+ */
+export function chiediLegami(dip: Dipendenze, eseguibile: string, mem: MemoriaCli, operai: any[]): void {
+  const elencate = new Set((operai ?? []).map((w) => String(w?.dispatchId ?? '')))
+  for (const m of [mem.legami, mem.legamiFalliti]) for (const id of [...m.keys()]) if (!elencate.has(id)) m.delete(id)
+  const fila = (operai ?? []).filter((w) => daLegare(w) && ID_CONSEGNA.test(String(w?.dispatchId ?? '')) && ID_CONSEGNA.test(String(w?.taskId ?? ''))).slice(0, MASSIMO_LEGAMI)
+  const parti = (): void => {
+    while (mem.legamiInVolo.size < SFORZI_INSIEME && fila.length) {
+      const w = fila.shift(), id = String(w.dispatchId), stato = String(w.state ?? '')
+      const fallita = mem.legamiFalliti.get(id)
+      if (mem.legamiInVolo.has(id) || mem.legami.get(id)?.stato === stato || (fallita !== undefined && dip.adesso() - fallita < RIPROVA_SFORZO_MS)) continue
+      mem.legamiInVolo.add(id)
+      const ricorda = (legame: LegameWorker | null): void => {
+        // Una risposta che non dice niente non cancella quello che si sapeva.
+        mem.legami.set(id, { stato, legame: legame ?? mem.legami.get(id)?.legame ?? null })
+        mem.legamiFalliti.delete(id)
+      }
+      chiama(dip, [eseguibile], argomentiLegame(String(w.taskId)), SCADENZA_SFORZO_MS)
+        .then((r) => ricorda(leggiLegame(r, id)))
+        .catch((x) => ((x as { rifiutato?: boolean })?.rifiutato ? ricorda(null) : mem.legamiFalliti.set(id, dip.adesso())))
+        .finally(() => {
+          mem.legamiInVolo.delete(id)
+          parti()
+        })
+    }
+  }
+  parti()
+}
+/** I legami arrivati finora, per id della consegna. */
+export const legamiNoti = (mem: MemoriaCli): Record<string, LegameWorker> => Object.fromEntries([...mem.legami].flatMap(([id, x]) => (x.legame ? [[id, x.legame] as const] : [])))
+
 /** Un errore della CLI che parla della strada verso un server, non del comando. */
 const IRRAGGIUNGIBILE = /unreachable|unavailable|not reachable|time[d ]?[ -]?out|offline|disconnected|connect|socket|ECONN|EHOST|ENET/i
 
@@ -682,6 +844,8 @@ export const MASSIMO_SERVER = 8
  *    stati degli agenti, la posta (i flussi) e i worker di orchestrazione (gli agenti avviati dai bot);
  *  - a rotazione, `quanti` per giro: item, lavori e chat degli altri bot e le automazioni;
  *  - tutto insieme al primo giro, con `tutto`, e per un bot appena comparso (così arriva già intero).
+ * Con `chatTutte` (la vista «Chats» è aperta) la lettura delle chat di un bot, allo stesso posto nella rotazione, chiede anche
+ * quelle chiuse; la prima volta si fa subito per ogni bot. E in sottofondo si chiede chi ha avviato i worker.
  * Se `bot list` è fermato dalla scadenza il giro va avanti con l'ultima lista intera, segnata come vecchia (`parziale`); senza
  * una lista vecchia il giro fallisce, e in sottofondo `bot list` si richiede ogni minuto. Con `tutto` («refresh») si richiede sempre.
  * Un altro comando che manca lascia il dato di prima.
@@ -697,7 +861,7 @@ export const MASSIMO_SERVER = 8
  * quelli per i server partono a sei per volta, accanto a quelli per questo computer che restano uno dopo
  * l'altro, così un giro resta di pochi secondi.
  */
-export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, opzioni: { tutto?: boolean; prioritario?: string; tuttiGliItem?: boolean; quanti?: number; scadenzaBotMs?: number; server?: string | null; sforzi?: boolean } = {}): Promise<CliGrezza> {
+export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, opzioni: { tutto?: boolean; prioritario?: string; tuttiGliItem?: boolean; quanti?: number; scadenzaBotMs?: number; server?: string | null; sforzi?: boolean; chatTutte?: boolean } = {}): Promise<CliGrezza> {
   const tutti = eseguibiliCli(percorsoOrca, dip.casa, dip.posto)
   // Il primo comando sceglie l'eseguibile buono: gli altri non riprovano quelli che mancano.
   const eseguibili = mem.buono && tutti.includes(mem.buono) ? [mem.buono, ...tutti.filter((e) => e !== mem.buono)] : tutti
@@ -889,24 +1053,30 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   type Passo = { posto: string; fai: () => Promise<void>; lista?: true }
   // I bot di cui in questo giro si sono letti davvero gli item.
   const conItem: string[] = []
+  // Le chat di un bot si leggono una volta per giro: aprendo la vista «Chats» le chiede il giro, e la rotazione le salta.
+  const chatLette = new Set<string>()
   const diBot = (id: string, cosa: 'item' | 'lavori' | 'chat'): Passo => {
     const posto = dove.get(id) || QUI
     return {
       posto,
       fai: async () => {
+        if (cosa === 'chat') {
+          if (chatLette.has(id)) return
+          chatLette.add(id)
+        }
         // Finché non si sa chi tiene la coda (il primo giro, con un nome nelle impostazioni) gli item di ognuno possono essere la coda.
-        const r = await prova(cosa, id, cosa === 'item' && (!prioritario || inCoda(id)), posto)
+        const r = await prova(cosa === 'chat' && opzioni.chatTutte ? 'chatTutte' : cosa, id, cosa === 'item' && (!prioritario || inCoda(id)), posto)
         // Letti davvero: la risposta c'è e porta il suo elenco.
         if (cosa === 'item' && Array.isArray(r?.items)) conItem.push(id)
         // Di `bot chats` si segna quando ha risposto: i dati di prima restano, ma la loro età si vede.
-        perBot[id] = { ...perBot[id], ...(r === null && perBot[id]?.[cosa] !== undefined ? {} : { [cosa]: r }), ...(cosa === 'chat' && r !== null ? { chatAlle: adesso } : {}) }
+        perBot[id] = { ...perBot[id], ...(r === null && perBot[id]?.[cosa] !== undefined ? {} : { [cosa]: r }), ...(cosa === 'chat' && r !== null ? { chatAlle: adesso } : {}), ...(cosa === 'chat' ? { chatTutte: Boolean(opzioni.chatTutte) } : {}) }
       }
     }
   }
   const passo = (posto: string, cosa: keyof DiPosto): Passo => ({ posto, lista: true, fai: async () => void (await diPosto(posto, cosa)) })
   const nuovi = ids.filter((id) => !perBot[id])
   // Sempre: la coda, gli stati, i flussi. Un bot nuovo si legge subito tutto.
-  const subito: Passo[] = [...ids.filter((id) => inCoda(id) && !nuovi.includes(id)).map((id) => diBot(id, 'item')), ...nuovi.flatMap((id) => [diBot(id, 'item'), diBot(id, 'lavori'), diBot(id, 'chat')])]
+  const subito: Passo[] = [...ids.filter((id) => inCoda(id) && !nuovi.includes(id)).map((id) => diBot(id, 'item')), ...nuovi.flatMap((id) => [diBot(id, 'item'), diBot(id, 'lavori'), diBot(id, 'chat')]), ...(opzioni.chatTutte && !tutto ? ids.filter((id) => perBot[id] && !perBot[id].chatTutte).map((id) => diBot(id, 'chat')) : [])]
   const resto: Passo[] = [...ids.filter((id) => !nuovi.includes(id)).flatMap((id) => [...(inCoda(id) ? [] : [diBot(id, 'item')]), diBot(id, 'lavori'), diBot(id, 'chat')]), ...luoghi.map((l) => passo(l, 'automazioni'))]
   const quanti = tutto ? resto.length : Math.min(resto.length, Math.max(1, Math.floor(opzioni.quanti ?? 1)))
   const aTurno = Array.from({ length: quanti }, (_, i) => resto[(mem.turno + i) % resto.length])
@@ -923,6 +1093,7 @@ export async function leggiCliAGiri(dip: Dipendenze, percorsoOrca: string, mem: 
   // nel riquadro «[ prefs ]» (`sforzi: false`) non si chiede niente: nessuno lo vedrebbe.
   if (opzioni.sforzi !== false) chiediSforzi(dip, buono, mem, tieni(QUI).operai)
   const sforzi = sforziNoti(mem)
+  if (opzioni.chatTutte) chiediLegami(dip, buono, mem, tieni(QUI).operai)
   // Un server che ha risposto a tutto quello che gli è stato chiesto in questo giro non è più muto.
   for (const via of risposto) {
     if (muti.has(via)) continue
@@ -988,6 +1159,54 @@ export async function leggiSchedeDi(dip: Dipendenze, percorsoOrca: string, mem: 
   return null
 }
 
+/** Gli account di Claude che Orca conosce qui (src/conti.ts tiene solo organizzazione, nome ed email). Null: non ha risposto; l'errore non si riporta, può contenere la risposta. */
+export async function leggiConti(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli): Promise<ContoNoto[] | null> {
+  try {
+    return normaConti(await chiama(dip, [eseguibileBuono(dip, percorsoOrca, mem)], argomentiDi('conti')))
+  } catch {
+    return null
+  }
+}
+
+/** Il comando è partito e non si sa com'è finita. */
+export const CHIUSURA_INCERTA = 'Orca did not answer: look at the terminal, it may have closed.'
+
+/** L'agente com'era al primo clic: la conferma vale solo per lui, lì, in quello stato. */
+export type AgenteVisto = { percorso: string; riquadro: string; tipo: string; stato: string; da: unknown }
+export const agenteVisto = ({ g, w }: { g: any; w: any }): AgenteVisto => ({ percorso: w.path, riquadro: g.paneKey, tipo: String(g.agentType ?? ''), stato: String(g.state ?? ''), da: g.stateStartedAt ?? null })
+
+/**
+ * Chiude il terminale dell'agente `chiave` (la chiave della sua riga), che al primo clic era `visto`. Tutto si rilegge
+ * adesso, l'agente per ultimo, subito prima di chiudere: il terminale è uno solo, l'agente è ancora lì e non ha cominciato
+ * altro; se no non si chiude niente. La chiusura si prova una volta sola. Null: chiuso. Se no, cosa dire.
+ */
+export async function chiudiTerminaleDi(dip: Dipendenze, percorsoOrca: string, mem: MemoriaCli, chiave: string, visto: AgenteVisto): Promise<string | null> {
+  const eseguibile = [eseguibileBuono(dip, percorsoOrca, mem)]
+  const lontano = 'That agent is no longer in a terminal here. Nothing was closed.'
+  let handle: string
+  try {
+    const terminali: any[] = (await chiama(dip, eseguibile, argomentiTerminali(visto.percorso)))?.terminals ?? []
+    const trovati = terminali.filter((t) => `${t?.tabId}:${t?.leafId}` === visto.riquadro)
+    if (trovati.length !== 1 || !ID_TERMINALE.test(String(trovati[0].handle))) return lontano
+    handle = trovati[0].handle
+    const suo = agenteDaChiudere((await comando(dip, eseguibile, 'schede'))?.worktrees ?? [], chiave)
+    const ora = suo && agenteVisto(suo)
+    if (!ora || ora.percorso !== visto.percorso || ora.riquadro !== visto.riquadro) return lontano
+    if (ora.stato !== visto.stato || ora.da !== visto.da || ora.tipo !== visto.tipo) {
+      return `That agent has ${ora.stato === 'working' ? 'started working' : 'changed'} since you clicked close. Nothing was closed.`
+    }
+  } catch (x) {
+    return `${motivoCorto((x as Error)?.message ?? x)}. Nothing was closed.`
+  }
+  try {
+    await chiama(dip, eseguibile, argomentiChiudi(handle))
+    return null
+  } catch (x) {
+    if ((x as { rifiutato?: boolean })?.rifiutato) return `${motivoCorto((x as Error).message)}. Orca did not close it.`
+    return CHIUSURA_INCERTA
+  }
+}
+
 /** Quanti comandi ha la rotazione, con questi bot e questi posti (questa macchina più i server): serve a spartirli tra i giri. */
 export const comandiARotazione = (bot: number, posti = 1): number => Math.max(1, bot * 3 - 1 + Math.max(1, posti))
 
@@ -1019,7 +1238,7 @@ export function tipoImmagine(nome: string, b: Uint8Array): { mime: string; inter
   return null
 }
 
-const stessoPercorso = (a: string, b: string): boolean =>
+export const stessoPercorso = (a: string, b: string): boolean =>
   process.platform === 'win32'
     ? a.replace(/\\/g, '/') === b.replace(/\\/g, '/')
     : a === b
@@ -1116,10 +1335,13 @@ export async function leggiFoto(dip: Dipendenze, cartella = CASE_BOT, prima: Fot
  * su macOS sotto `Library/Application Support`, su Windows sotto `%APPDATA%`, altrove sotto `$XDG_CONFIG_HOME`
  * o `~/.config`. Se la cartella non c'è (un'altra versione, un'Orca installata altrove) non si legge niente.
  */
-export function depositoOrca(casa: string, posto: Posto = postoVero()): string {
-  if (posto.sistema === 'win32') return `${envPerLaCli(posto.ambiente, casa, 'win32').APPDATA}\\orca\\Local Storage\\leveldb`
-  if (posto.sistema === 'darwin') return `${casa}/Library/Application Support/orca/Local Storage/leveldb`
-  return `${posto.ambiente.XDG_CONFIG_HOME?.trim() || `${casa}/.config`}/orca/Local Storage/leveldb`
+export const depositoOrca = (casa: string, posto: Posto = postoVero()): string =>
+  datiOrca(casa, posto) + (posto.sistema === 'win32' ? '\\Local Storage\\leveldb' : '/Local Storage/leveldb')
+/** La cartella dei dati dell'app di Orca su questo computer. */
+export function datiOrca(casa: string, posto: Posto = postoVero()): string {
+  if (posto.sistema === 'win32') return `${envPerLaCli(posto.ambiente, casa, 'win32').APPDATA}\\orca`
+  if (posto.sistema === 'darwin') return `${casa}/Library/Application Support/orca`
+  return `${posto.ambiente.XDG_CONFIG_HOME?.trim() || `${casa}/.config`}/orca`
 }
 /** I file del deposito: il registro delle scritture e le tabelle, col nome che dà loro LevelDB. Nessun altro si apre. */
 const FILE_DEPOSITO = /^\d{6}\.(log|ldb)$/

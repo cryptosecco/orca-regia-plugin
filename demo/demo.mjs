@@ -343,3 +343,98 @@ export function demoSandbox(now = Date.now()) {
   ].join('\n')
   return { attive: [file(tests), file(binary)], finita: { file: file(ended), registro: log } }
 }
+
+/** The ids of the invented chats of `demoChats`: the Home Chat of each bot, and the others. */
+const chatId = (n) => `c0000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+export const CHATS = {
+  atlas: chatId(1), echo: chatId(2), pixel: chatId(3), nova: chatId(4), sage: chatId(5), bolt: chatId(6),
+  pricing: chatId(11), newsletter: chatId(12), sync: chatId(13), audit: chatId(14),
+  rate: chatId(21), migration: chatId(22), notes: chatId(23), web1: chatId(24), web2: chatId(25)
+}
+
+/**
+ * The same invented Orca with everything the Chats view reads: every chat of each bot with a real-looking id, the closed
+ * ones (`bot chats --all`), the chat each item came from, the session of every agent, and who started each worker
+ * (`orchestration dispatch-show`).
+ */
+export function demoChats(now = Date.now()) {
+  const cli = demoCli(now)
+  // The ids of `demoCli` are short names; the messages and the homes point at the chats by them.
+  let testo = JSON.stringify(cli)
+  for (const [corto, bot] of Object.entries({ 'chat-atlas': 'atlas', 'chat-echo': 'echo', 'chat-juno': 'echo', 'chat-pixel': 'pixel', 'chat-pico': 'pixel', 'chat-nova': 'nova', 'chat-sage': 'sage', 'chat-bolt': 'bolt' })) testo = testo.replaceAll(corto, CHATS[bot])
+  const c = JSON.parse(testo)
+  const chat = (id, title, min, lastSaid, altro = {}) => ({ id, title, lastActivityAt: now - min * MIN, lastSaid, lastAsked: null, home: false, closed: false, ...altro })
+  const altre = {
+    atlas: [
+      chat(CHATS.pricing, 'Pricing page copy', 21, 'Legal signed off; ready to ship when you are.'),
+      chat(CHATS.newsletter, 'Newsletter plan', 12, 'The plan for the June newsletter is written.'),
+      ...['Icon set', 'Sprint notes', 'Status page', 'Old onboarding', 'Domain renewal', 'Survey results', 'Print stylesheet'].map((t, i) => chat(chatId(31 + i), t, (i + 1) * 24 * 60, `${t}: done.`, { closed: true }))
+    ],
+    pixel: [chat(CHATS.sync, 'Offline sync', 4, 'A worker is on the conflict rules.')],
+    nova: [chat(CHATS.audit, 'Backup audit', 55, 'The last restore test did not finish.')],
+    bolt: [chat(chatId(41), 'Load test plan', 2 * 24 * 60, 'Three stages, ten minutes each.', { closed: true })]
+  }
+  for (const b of Object.values(BOTS)) {
+    const chiave = Object.keys(BOTS).find((k) => BOTS[k] === b)
+    const home = c[`bot chats --bot ${b.id}`].chats.map((x) => ({ ...x, home: true, closed: false }))
+    const tutte = [...home, ...(altre[chiave] ?? [])]
+    c[`bot chats --all --bot ${b.id}`] = { chats: tutte }
+    c[`bot chats --bot ${b.id}`] = { chats: tutte.filter((x) => !x.closed) }
+  }
+  // The queue items of Atlas: the first came from its own chat, the others do not say.
+  c[`bot item list --bot ${BOTS.atlas.id}`].items[0].chat = { id: CHATS.pricing, title: 'Pricing page copy' }
+
+  const schede = c['worktree ps --limit 300'].worktrees
+  const pane = (id) => `structured-agent-session-${id}:${id}`
+  const sessione = (id, state, min, altro = {}) => ({ address: `orca_session_id:${id}`, orcaSessionId: id, paneKey: pane(id), agentType: 'claude', state, stateStartedAt: now - min * MIN, updatedAt: now - min * MIN, lastAssistantMessage: '', mainAgent: { state, ...(state === 'done' ? { outcome: 'success' } : {}) }, ...altro })
+  const case_ = {
+    atlas: [sessione(CHATS.atlas, 'working', 4), sessione(CHATS.pricing, 'done', 21), sessione(CHATS.newsletter, 'done', 12)],
+    echo: [sessione(CHATS.echo, 'done', 25)],
+    pixel: [sessione(CHATS.pixel, 'working', 4), sessione(CHATS.sync, 'done', 4)],
+    nova: [sessione(CHATS.nova, 'done', 90), sessione(CHATS.audit, 'done', 55, { mainAgent: { state: 'done', outcome: 'failure' } })],
+    sage: [sessione(CHATS.sage, 'done', 90)]
+  }
+  for (const [n, w] of schede.entries()) {
+    w.worktreeId = w.repo === 'Bots' ? `folder:demo-home-${n}` : `demo-repo-${w.repo}::${w.path}`
+    if (w.repo !== 'Bots') continue
+    const chiave = Object.keys(BOTS).find((k) => BOTS[k].name === w.bot)
+    w.botHome = true
+    w.agents = case_[chiave] ?? []
+  }
+  const agente = { term_demo_rate: [CHATS.rate, 9], term_demo_sync: [CHATS.migration, 3], term_demo_notes: [CHATS.notes, 40], term_demo_web1: [CHATS.web1, 14], term_demo_web2: [CHATS.web2, 120] }
+  for (const w of schede) {
+    for (const a of w.agents) {
+      const [id, min] = agente[a.address] ?? []
+      if (!id) continue
+      // A terminal agent: its pane is a tab and a leaf of Orca, not a chat.
+      Object.assign(a, { orcaSessionId: id, paneKey: `tab-${a.address}:leaf-${a.address}`, updatedAt: now - min * MIN, mainAgent: { state: a.state, ...(a.state === 'done' ? { outcome: 'success' } : {}) } })
+    }
+  }
+  const avviati = { ctx_demo_p2: [CHATS.sync, CHATS.migration], ctx_demo_11: [CHATS.atlas, CHATS.migration], ctx_demo_n1: [CHATS.nova, CHATS.rate], ctx_demo_9: [CHATS.atlas, CHATS.rate], ctx_demo_j3: [CHATS.echo, CHATS.notes], ctx_demo_7: [CHATS.atlas, CHATS.notes] }
+  for (const w of c['orchestration worker-list'].workers) {
+    const [creator, assignee] = avviati[w.dispatchId]
+    c[`orchestration dispatch-show --task ${w.taskId}`] = { dispatch: { id: w.dispatchId, task_id: w.taskId, creator_orca_session_id: creator, assignee_orca_session_id: assignee, completed_at: w.state === 'succeeded' ? '2026-06-10 11:20:00' : null } }
+  }
+  return c
+}
+
+/** The agent session history of Orca (`agent.listSessions`) for the chats of `demoChats`: the session ids are made up. */
+export function demoSessioni(now = Date.now()) {
+  const schede = demoChats(now)['worktree ps --limit 300'].worktrees
+  const scheda = (nome) => schede.find((w) => w.bot === nome && w.repo === 'Bots')?.worktreeId
+  const s = (n, workspaceId, title, totalTokens, min, altro = {}) => ({ sessionId: `d3500000-0000-4000-8000-${String(n).padStart(12, '0')}`, agent: 'claude', title, workspaceId, hostId: 'local', branch: null, createdAt: null, updatedAt: now - min * MIN, messageCount: 20, totalTokens, running: false, ...altro })
+  const sync = schede.find((w) => w.agents.some((a) => a.address === 'term_demo_sync')), web = schede.find((w) => w.agents.some((a) => a.address === 'term_demo_web1'))
+  return {
+    sessions: [
+      s(1, scheda('Atlas'), 'Home', 3_412_000, 4, { running: true }),
+      s(2, scheda('Atlas'), 'Pricing page copy', 412_300, 21),
+      // An older session of the same chat: the newest one counts.
+      s(3, scheda('Atlas'), 'Pricing page copy', 9_000, 500),
+      s(4, scheda('Pixel'), 'Offline sync', 98_700, 4),
+      s(5, sync.worktreeId, 'Offline sync: conflict rules', 51_200, 3, { agent: 'codex' }),
+      s(6, web.worktreeId, 'Pricing page copy', 187_000, 14, { running: true }),
+      s(7, null, 'Home', 1, 1)
+    ],
+    truncated: false
+  }
+}

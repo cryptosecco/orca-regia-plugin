@@ -1,0 +1,43 @@
+/* La vista «Chats» (chat.js): i filtri per stato, i gruppi per bot e per progetto, una riga per chat.
+   Solo i token di regia.css: segue il tema chiaro e quello scuro e il template di colore scelto. */
+
+.ch-filtri { margin-bottom: 5px; }
+.ch-tasti { font-size: 10.5px; margin-bottom: 10px; }
+.ch-filtri button[aria-pressed="true"] { border-color: var(--c, var(--menta)); color: var(--testo); background: color-mix(in srgb, var(--c, var(--menta)) 12%, transparent); }
+.ch-filtri .segno { color: var(--c); }
+/* «close» e la sua conferma, solo per un agente in un terminale: la conferma va a capo sotto la riga. */
+.ch-r:has(.ch-conferma) { flex-wrap: wrap; }
+.ch-x { flex: none; padding: 0 8px; font-size: 11px; color: var(--tenue); background: var(--sup); border-left: 1px solid var(--riga); }
+.ch-x:hover, .ch-x:focus-visible { color: var(--ambra); }
+.ch-conferma { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; font-size: 11px; color: var(--testo); background: var(--sup); border-top: 1px dashed var(--ambra); }
+.ch-conferma span { flex: 1 1 180px; min-width: 0; }
+/* Col fuoco da tastiera una riga si porta in vista: non sotto la testata, né sotto la riga in fondo, che restano ferme. */
+.ch-apri, .ch-testa, .ch-chiuse { scroll-margin: 130px 0 48px; }
+.ch-gruppi { display: grid; gap: 10px; align-items: start; }
+.ch-g { border: 1px solid var(--riga); background: var(--carta); padding: 6px 8px 8px; min-width: 0; }
+.ch-g.c-aspetta, .ch-g.c-errore { border-color: var(--c); }
+.ch-testa { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; padding: 2px 0 5px; color: var(--testo); }
+.ch-testa .pfp { --lato: 22px; border-width: 1px; flex: none; }
+.ch-testa b { min-width: 0; font-weight: 700; }
+button.ch-testa:hover b { color: var(--menta); }
+.ch-f { color: var(--tenue); flex: none; width: 1ch; }
+.ch-conti { display: inline-flex; gap: 8px; margin-left: auto; flex: none; font-size: 11px; color: var(--tenue); }
+.ch-conti > span { display: inline-flex; gap: 3px; }
+.ch-l { display: grid; gap: 4px; }
+.ch-r { display: flex; align-items: stretch; min-width: 0; border-left: 2px solid var(--c); }
+.ch-apri { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 4px 6px 5px 8px; background: var(--sup); }
+.ch-apri:hover { background: var(--sopra); }
+.ch-apri:focus-visible { outline-offset: -1px; }
+.ch-t { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.ch-t b { min-width: 0; color: var(--testo); font-weight: 600; }
+.ch-q { margin-left: auto; flex: none; font-size: 10.5px; color: var(--tenue); }
+.ch-p { font-size: 11px; color: var(--tenue); overflow-wrap: anywhere; }
+.ch-s { color: var(--c); }
+.ch-a { font-size: 11px; color: var(--testo2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-chiuse { margin-top: 6px; font-size: 11px; }
+.ch-vecchie { margin-top: 5px; }
+.ch-vecchie .ch-r { border-left-style: dashed; }
+.ch-vuoto { font-size: 11px; }
+@container app (min-width: 760px) {
+  .ch-gruppi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

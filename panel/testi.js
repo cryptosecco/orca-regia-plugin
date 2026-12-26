@@ -139,7 +139,7 @@ const TESTI = {
     goTo: (laCoda) => `Go to ${laCoda}`,
     working: (n) => `${n} working`
   },
-  schede: { overview: 'Overview', queue: 'Queue', flows: 'Flows', office: 'Office', overlaps: 'Overlaps', hierarchy: 'Hierarchy' },
+  schede: { overview: 'Overview', chats: 'Chats', queue: 'Queue', flows: 'Flows', office: 'Office', overlaps: 'Overlaps', hierarchy: 'Hierarchy' },
 
   // Agent statistics (model, effort, context, cache, sub-agents).
   stat: {
@@ -558,7 +558,7 @@ const TESTI = {
   },
 
   // The context windows: the ring on the pictures, the two numbers in the scoreboard, the Context view. None of this
-  // shows unless the optional state file carries the context of at least one agent.
+  // shows unless «show context use» is on, or the optional state file carries the context of at least one agent.
   contesto: {
     tab: 'Context',
     used: 'Context used',
@@ -581,8 +581,28 @@ const TESTI = {
       notYet: 'no context in the file',
       unknown: 'no context in the file',
       noSession: 'no open session',
-      noHome: 'no reading for its Home chat'
+      noHome: 'no reading for its Home chat',
+      // With «show context use» on (src/campi.ts): why Claude Code's own transcript gives no number for this chat.
+      programma: 'not a Claude Code chat',
+      server: 'on a paired server',
+      cronologia: 'Orca’s session history does not answer',
+      sessione: 'no session in Orca’s history matches it',
+      ambigua: 'more than one session matches it',
+      trascrizione: 'its transcript was not found',
+      compattata: 'just compacted, no reply yet',
+      nessuna: 'no reply yet',
+      lontana: 'its last reply is too far back',
+      attesa: 'not read yet',
+      home: 'no open Home chat',
+      finestra: 'window unknown'
     },
+    // The «agents» section of [ prefs ].
+    prefsHead: 'agents',
+    prefShow: 'show context use',
+    prefWhere: 'Off at first. While a panel is open, it asks Orca for its agent session history and reads the end of Claude Code’s own transcripts: only the numbers of the last reply reach the panel, never the text. If a state file is set, its numbers win.',
+    tokensOnly: (n) => `Context used: ${n} tokens. The window of this model is not known for certain, so there is no percentage.`,
+    unknownWindow: 'Window unknown',
+    unknownWindowWhat: 'The tokens are known; how many this model has room for is not, so there is no percentage.',
     stoppedSince: (hm) => `State file stopped: not updated since ${hm}`,
     clickChat: CLICK + 'its chat',
     clickTerminal: CLICK + 'its terminal',
@@ -602,7 +622,33 @@ const TESTI = {
     noData: 'No data',
     // `officeNote` follows the Office's «how to read this» when there is a ring to read.
     officeNote: ' The frame around a face is the same context meter: it fills clockwise from the bottom-left corner, green below 60%, amber from 60%, red from 80%, with the number under the name; with no data the frame stays plain.',
-    how: () => 'Bots and agents together, fullest context window first. The bar is the context used out of the model window, with two fixed marks at 60% and 80%; the last column is what the session is doing and for how long. Both numbers come from the optional state file, as whoever writes it measured them: a session without them is listed at the bottom with a dash, never with a made-up number. A bot’s number is the one of its Home chat, the session named “Home”; its other chats have a row of their own, named after them, and without a Home session the bot has no number. Clicking a row opens that chat or terminal.'
+    how: (q) => 'Bots and agents together, fullest context window first. The bar is the context used out of the model window, with two fixed marks at 60% and 80%; the last column is what the session is doing and for how long. ' + (q?.fonti.trascrizioni ? 'The tokens are those of the last reply in Claude Code’s own transcript, and the window is the one its documentation gives for that model; for a session the optional state file covers, both come from there. Claude Code may compact a chat well before its window is full. A session' : 'Both numbers come from the optional state file, as whoever writes it measured them: a session') + ' without them is listed at the bottom with a dash, never with a made-up number. A bot’s number is the one of its Home chat, the session named “Home”; its other chats have a row of their own, named after them, and without a Home session the bot has no number. Clicking a row opens that chat or terminal.'
+  },
+
+  // The last recorded Claude account of each chat (conti.js), with «show last recorded account» on.
+  conto: {
+    label: 'last recorded account',
+    is: (who) => `Last recorded account: ${who}`,
+    ofHome: (who) => `Last recorded account of its Home chat: ${who}`,
+    // What is known is the organization; the email is of the one account Orca has there.
+    org: (name) => `org ${name}`,
+    orgOf: (name) => `org of ${name}`,
+    who: (email, org) => `${org ? `organization ${org}, where Orca knows only ${email}` : `the organization of ${email}`}; the person is not confirmed`,
+    why: {
+      server: 'on a paired server',
+      cronologia: 'Orca’s session history does not answer',
+      sessione: 'no session in Orca’s history matches it',
+      ambigua: 'more than one session matches it',
+      trascrizione: 'its transcript was not found',
+      titolare: 'its transcript does not say',
+      sconosciuto: 'not one of the accounts Orca knows',
+      condivisa: 'more than one account in that organization',
+      elenco: 'Orca’s account list does not answer',
+      attesa: 'not read yet',
+      home: 'no Home chat'
+    },
+    prefShow: 'show last recorded account',
+    prefWhere: 'Off at first. While a panel is open, it reads which organization each Claude Code transcript names last and finds it in “orca account list”. It shows that organization: which person in it ran the chat is not confirmed, and a move to another account may not be recorded. The full email is only in the tooltip.'
   },
 
   // Teams and the hierarchy builder (gerarchia.js), and the tree of the diagram when there is more than one team.
@@ -702,6 +748,66 @@ const TESTI = {
     treeHelp: 'One frame per team. Inside, each bot hangs under the bots it reports to; the top row reports to you. A red tag on a card is something outside the rules: “↗ You” is a bot that asked you directly instead of its lead, “↗” and a name is a message to a bot it may not write to. Point at the card, or reach it with Tab, and a red line runs from who wrote to who received; click the tag to keep the line shown. Change teams and levels in the Hierarchy view.'
   },
 
+  // The Chats view (chat.js): one row per chat, whatever its bot is.
+  chat: {
+    home: 'Home',
+    newChat: 'New chat',
+    ofBots: 'Chats of your bots',
+    nOpen: ['open', 'open'],
+    agents: 'Other agents, by project',
+    elsewhere: 'elsewhere',
+    openChat: 'Open this chat in Orca',
+    fold: 'fold',
+    unfold: 'unfold',
+    filterBy: 'Show only these chats',
+    filterKey: (n) => `show only these, or stop (key ${n})`,
+    keys: 'N / Shift+N next that needs you · J K or ↑ ↓ move · Enter open or fold · 1–5 filter · Esc clear',
+    none: 'No bot and no agent yet.',
+    noneOpen: 'no open chat',
+    noneMatch: 'No open chat is in these states.',
+    showClosed: (n) => `▸ ${n} closed recently`,
+    hideClosed: '▾ closed recently',
+    via: (bot) => `via ${bot}`,
+    tokens: (n) => `${n} tokens`,
+    // Closing the terminal of an agent: never a chat.
+    close: 'close',
+    closeOf: (title) => `Close the terminal of ${title}`,
+    closeTitle: 'Close this agent’s terminal',
+    closeAsk: 'Close this terminal? The agent in it stops.',
+    closeAskWorking: 'Close this terminal? The agent in it is working now, and stops.',
+    closeYes: 'Close terminal',
+    closeNo: 'cancel',
+    closing: 'closing…',
+    closed: 'Terminal closed.',
+    notClosed: (reason) => `Not closed. ${reason}`.trim(),
+    askFailed: 'The plugin did not answer: click close again.',
+    closeUnknown: 'No answer from Orca: look at the terminal, it may have closed.',
+    prefsHead: 'chats view',
+    prefModel: 'show the model of each chat',
+    prefTokens: 'show the tokens of each chat',
+    prefPreview: 'show the text of each chat',
+    prefWhere: 'All three are off at first. While the Chats view is open, model and tokens ask Orca for its agent session history; the model also reads the end of Claude Code’s own transcripts. A chat that Orca’s history does not match by workspace and title shows neither.',
+    // What a row says without and with the text: README.md says the same.
+    prefPreviewWhat: 'Text off: a row has its title, status and reason, program, times, project and workspace, and no message text; the title is Orca’s own, often the start of the first message. Text on: also up to 240 characters of the last reply or, in a bot’s chat with no reply, of the last thing you asked. In the Office and in the lists under the numbers at the top, an agent that Orca gives no activity for shows the first line of its last message, up to 90 characters. It is only shown, never stored.',
+    stati: { 'aspetta te': 'Needs you', 'al lavoro': 'Working', errore: 'Failed', finito: 'Done', fermo: 'Idle' },
+    // Why a row has its status: the first rule that held (src/chat.ts).
+    perche: {
+      risposta: 'waiting for your answer',
+      worker: (n) => (n === 1 ? 'a worker is waiting for you' : `${n} workers are waiting for you`),
+      item: (n) => (n === 1 ? '1 item needs you' : `${n} items need you`),
+      risponde: 'replying now',
+      workerAlLavoro: (n) => (n === 1 ? '1 worker running' : `${n} workers running`),
+      turnoFallito: 'its last turn failed',
+      workerFallito: (n) => (n === 1 ? 'a worker failed' : `${n} workers failed`),
+      nonLetto: 'finished, not read yet',
+      daPoco: 'finished recently',
+      ferma: '',
+      senzaRiquadro: 'no tab in Orca',
+      chiusa: 'closed'
+    },
+    help: 'One row per chat. The status is the first of these that holds: Needs you (it asks you something, one of its workers does, or one of its queue items is waiting), Working (it is replying, or a worker it started is running), Failed (its last turn, or a worker in the last half hour), Done (finished in the last half hour, or not read yet), Idle. A click opens that chat in Orca; one with no tab, or a closed one, gets its tab back. Under each bot are its five most recently closed chats. Agents outside the bots’ homes are grouped by project, with the bot that started them.'
+  },
+
   // Messages of the glue (regia.js), and the fixed words of the page (index.html).
   pannello: {
     heading: 'regia — your bots, live',
@@ -725,7 +831,8 @@ const TESTI = {
   // The «[ prefs ]» button in the top bar and its box (prefs.js): one section per subject.
   prefs: {
     button: '[ prefs ]',
-    title: 'Panel preferences'
+    title: 'Panel preferences',
+    failed: (reason) => `The preference was not saved: ${reason}. The boxes show what is saved.`
   },
   // The language of the panel: the «EN / 中文» switch in the top bar (lingua.js).
   lingua: {

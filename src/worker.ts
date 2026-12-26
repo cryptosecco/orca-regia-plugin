@@ -2,7 +2,8 @@
 // sovrappongono, fatti partire dal tempo e dai file che cambiano (un evento di Orca non ne aggiunge); a ogni giro
 // avvisa il pannello, aggiorna la voce nella barra di stato e avvisa quando qualcosa di nuovo aspetta una risposta.
 //
-// In lettura, con tre eccezioni volute: portare Orca su una scheda o un terminale (workspace:write),
+// In lettura, con tre eccezioni volute: portare Orca su una chat, una scheda o un terminale (workspace:write, e
+// `bot chats open` della CLI per una chat: la riapre se era chiusa, e non scrive a nessuno),
 // mostrare un avviso (notifications:show) e, solo se nel menu «Send choices to» della Queue c'è un bot,
 // mandargli con la CLI di Orca la scelta premuta su un'opzione della coda (`regia.scelta`). Non scrive ad
 // agenti o terminali e non risponde agli item.
@@ -11,14 +12,26 @@
 // solo dopo l'anteprima e la conferma, manda a ogni bot della gerarchia un messaggio con la sua regola
 // (`regia.gerarchia.applica`), una volta sola per regola. Non scrive nelle case dei bot.
 //
+// Dalla vista Chats, solo con la conferma data al primo clic: chiudere il terminale di un agente (`regia.chiudi`). Mai una chat.
+//
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { apriChat, CASE_BOT, comandiARotazione, dipendenzeVere, dividiPercorso, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_CHAT, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, mandaRegola, mandaScelta, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
-import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, gerarchiaDa, improntaRegole, legamiDa, legamiTra, linguaSceltaDa, messaggioScelta, regolePerBot, squadreDi, teamDa, testoAvvisoViolazioni, unisciLegami, violazioniNuove, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type Legame, type ParteCli, type Squadre } from './norma'
+import { randomUUID } from 'node:crypto'
+import { agenteVisto, apriChat, CASE_BOT, CHIUSURA_INCERTA, chiudiTerminaleDi, comandiARotazione, dipendenzeVere, dividiPercorso, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_CHAT, leggiCliAGiri, leggiConti, leggiFoto, leggiFotoDeiServer, leggiItem, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, legamiNoti, mandaRegola, mandaScelta, memoriaCli, memoriaDeposito, RIPROVA_SERVER_MS, SANDBOX, FORSE, type AgenteVisto, type Dipendenze, type EsitoChat, type Presa } from './fonti'
+import { abbina, campiAgentiDa, campiDa, CHIAVE_AGENTI, CHIAVE_CAMPI, leggiTrascrizione, MASSIMO_SESSIONI, memoriaTrascrizioni, misuraDa, normaSessioni, sessioneDi, SESSIONI_VALGONO_MS, type CampiAgenti, type Sessione } from './campi'
+import { contiDelle, type ContoNoto } from './conti'
+import { agenteDaChiudere, chatCheAspettano, chiaveAgente, componiChat, type Dettagli } from './chat'
+import { attesaNuove, botScelteDa, chatDiGruppo, chiaveScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, gerarchiaDa, improntaRegole, legamiDa, legamiTra, linguaSceltaDa, messaggioScelta, regolePerBot, squadreDi, teamDa, testoAvvisoViolazioni, unisciLegami, violazioniNuove, NOME_SERVER, dettoDi, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type Legame, type ParteCli, type Squadre } from './norma'
 import { EDIZIONE } from './edizione'
 import { impostazioniDa, NOME, type Impostazioni } from './opzioni'
-import type { AnteprimaRegole, Bersaglio, BotScelte, EsitoRegola, EsitoScelta, Gerarchia, LinguaScelta, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto, Team } from './protocol'
+import type { AnteprimaRegole, Bersaglio, BotScelte, Conto, EsitoRegola, ElencoChat, EsitoScelta, Gerarchia, LinguaScelta, Misura, Prova, Quadro, SceltaInviata, ServerDiBot, ServerScelto, Team } from './protocol'
+
+/** Per quanto vale l'elenco degli account, e dopo quanto si richiede se non è arrivato o se manca quello di una chat. */
+const CONTI_VALGONO_MS = 5 * 60_000
+const CONTI_RIPROVA_MS = 60_000
+/** Chi dà l'account di una riga delle chat. */
+type FonteConto = ReturnType<typeof contiDelle>['conto']
 
 /** L'id della voce nella barra di stato e quello del comando, come nel manifest. */
 const VOCE = EDIZIONE.voce ?? 'status'
@@ -44,6 +57,8 @@ export const GIRO_A_RIPOSO_MS = 60_000
 const PANNELLO_VIVO_MS = 15_000
 /** Dopo un evento di Orca o un file che cambia si aspetta un attimo, per prenderne più d'uno insieme. */
 const DOPO_EVENTO_MS = 400
+/** Per quanto vale la conferma di «close»: il tempo di leggere la domanda e rispondere. */
+const CONFERMA_VALE_MS = 60_000
 /** Mai due giri più vicini di così, nemmeno sotto una raffica di eventi. */
 const MINIMO_TRA_GIRI_MS = 1000
 
@@ -97,6 +112,10 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   // L'ultima richiesta di un pannello, e se il worker è a riposo perché nessun pannello è aperto.
   let ultimoPannello = -Infinity
   let riposo = false
+  // L'ultima volta che un pannello ha chiesto le righe della vista «Chats»: finché la mostra, le chiede a ogni quadro nuovo.
+  // `a`: l'ora a cui si guarda.
+  let ultimaVistaChat = -Infinity
+  const vistaChat = (a = dip.adesso()): boolean => a - ultimaVistaChat < PANNELLO_VIVO_MS
   let viva = true
   // Cosa deve fare il prossimo giro: i file locali (Motore, case dei bot) si rileggono sempre, la CLI solo
   // se `cli`, e tutta insieme se `tutto` (il primo giro, e quando si preme «refresh»).
@@ -108,6 +127,8 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   const memoria = memoriaCli()
   // Ultimi dati buoni della CLI: restano a schermo, con la loro età, se la CLI smette di rispondere.
   let cli: { parte: ParteCli | null; quando: number | null; errore: string | null } = { parte: null, quando: null, errore: null }
+  // Le righe di `worktree ps` da cui viene `cli.parte`, nello stesso ordine.
+  let schedeGrezze: any[] = []
   // I bot di cui nell'ultimo giro sulla CLI si sono letti davvero gli item.
   let itemLetti = new Set<string>()
   let schedeApi: { id: string; path: string; host: string | null }[] = []
@@ -229,7 +250,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
   async function giro(): Promise<Quadro> {
     const adesso = dip.adesso()
-    const conCli = daFare.cli, tutto = daFare.tutto
+    const conCli = daFare.cli, tutto = daFare.tutto, chatTutte = vistaChat()
     daFare.cli = daFare.tutto = daFare.ancora = false
     inCorsoTutto = conCli && tutto
     ultimoGiro = adesso
@@ -245,9 +266,10 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         const quanti = Math.ceil((comandiARotazione(memoria.grezza?.bots.length ?? 0, 1 + (memoria.grezza?.server?.filter((s) => s.letto).length ?? 0)) * GIRO_CLI_MS) / (imp.secondi * 1000))
         // La coda si legge a ogni giro: gli item del bot scelto, o di tutti quando non ne è scelto nessuno.
         const orchestratore = quadro?.coda.presente && !quadro.coda.diTutti ? quadro.bot.find((b) => b.nome === quadro?.coda.bot)?.id : undefined
-        const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via, sforzi: await etichetteInVista(tutto) })
+        const grezza = await leggiCliAGiri(dip, imp.orca, memoria, { tutto, quanti, prioritario: orchestratore ?? imp.codaBot, tuttiGliItem: !imp.codaBot, server: server?.via, sforzi: await etichetteInVista(tutto), chatTutte })
         itemLetti = new Set(grezza.letti)
         cli = { parte: normaCli(grezza, dip.casa), quando: adesso, errore: null }
+        schedeGrezze = (grezza.schede ?? []).map((w) => ({ ...w }))
       } catch (e) {
         cli = { ...cli, errore: messaggio(e) }
       } finally {
@@ -313,15 +335,18 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
       }
     }
 
+    await conMisure(adesso)
+    await conTesto()
     const automazioni = cli.parte ? null : ((await EDIZIONE.automazioni?.(orca)) ?? null)
 
-    const nuovo = componi({ ...inPiu, adesso, cli, motore, motoreSpento: !percorsoStato, api: { workspaces, automazioni }, botInArrivo: imp.botAttesi, foto: [...foto, ...fotoServer], casa: dip.casa, opzioni: imp, fermo: !imp.animazioni, sandbox, squadre: await caricaSquadre(conCli && !cli.errore && !cli.parte?.parziale) })
+    const nuovo = componi({ ...inPiu, adesso, cli, trascrizioni: campiAgenti.contesto, contiBot, motore, motoreSpento: !percorsoStato, api: { workspaces, automazioni }, botInArrivo: imp.botAttesi, foto: [...foto, ...fotoServer], casa: dip.casa, opzioni: imp, fermo: !imp.animazioni, sandbox, squadre: await caricaSquadre(conCli && !cli.errore && !cli.parte?.parziale) })
     await segnaRegole(nuovo, adesso)
     if (!EDIZIONE.scelteAllaCoda) nuovo.invioScelte = destinoScelte(nuovo.bot, await caricaBotScelte())
     if (server) nuovo.serverScelto = server
     const scelta = await caricaLingua()
     if (scelta) nuovo.linguaScelta = scelta
     nuovo.scelte = await scelteDel(nuovo, conCli && !cli.errore && !cli.parte?.parziale && codaLetta(nuovo, imp), adesso)
+    if (cli.parte) nuovo.chatInAttesa = chatCheAspettano(elencoChat(nuovo))
     // Quanto è durato un giro sulla CLI: resta finché un altro giro sulla CLI non dice diverso (un giro senza CLI è istantaneo).
     if (conCli) durataCli = Math.max(0, dip.adesso() - adesso)
     if (durataCli > 0) nuovo.durataGiro = durataCli
@@ -343,6 +368,169 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     await avvisaViolazioni(nuovo, imp.avvisi)
     orca.panels.post('regia.cambiato', { quando: nuovo.quando })
     return nuovo
+  }
+
+  /** Le righe della vista «Chats», dai dati che ci sono già: non legge niente. */
+  const elencoChat = (q: Quadro, anteprime = false, dettagli?: Dettagli, conto?: FonteConto): ElencoChat =>
+    componiChat(memoria.grezza, { conto, adesso: dip.adesso(), casa: dip.casa, nomi: new Map(q.bot.map((b) => [b.id, b.nome])), legami: legamiNoti(memoria), anteprime, dettagli })
+
+  // La cronologia di Orca e quello che si è già letto delle trascrizioni (campi.ts): per la vista «Chats» e per il contesto.
+  let sessioni: { quando: number; righe: Sessione[]; ok: boolean } | null = null
+  let sessioniInArrivo: Promise<Sessione[]> | null = null
+  const trascrizioni = memoriaTrascrizioni()
+  /** Le sessioni di Orca, al massimo una lettura ogni mezzo minuto. Una che non riesce lascia le righe di prima. */
+  async function cronologia(): Promise<Sessione[]> {
+    if (sessioni && dip.adesso() - sessioni.quando < SESSIONI_VALGONO_MS) return sessioni.righe
+    sessioniInArrivo ??= orca.host
+      .call('agent.listSessions', { limit: MASSIMO_SESSIONI })
+      .then((r) => ({ righe: normaSessioni(r), ok: true }), (e) => (orca.log('sessioni: ' + messaggio(e)), { righe: sessioni?.righe ?? [], ok: Boolean(sessioni?.ok) }))
+      .then((x) => {
+        sessioni = { quando: dip.adesso(), ...x }
+        const note = new Set(x.righe.map((s) => s.id))
+        for (const id of trascrizioni.sessioni.keys()) if (!note.has(id)) trascrizioni.sessioni.delete(id)
+        return x.righe
+      })
+      .finally(() => (sessioniInArrivo = null))
+    return sessioniInArrivo
+  }
+  // Gli account di Claude che Orca conosce, solo in memoria e solo finché la preferenza è accesa. `righe` null: non è arrivato.
+  let conti: { quando: number; righe: ContoNoto[] | null } | null = null
+  let contiInArrivo: Promise<void> | null = null
+  // Si è vista una chat di un account che non è nell'elenco: può essere nuovo, e l'elenco si richiede prima.
+  let contoNuovo = false
+  /** Rilegge l'elenco degli account quando è ora. Uno che non arriva lascia quello di prima; nel log niente di quello che dice. */
+  async function leggiGliAccount(): Promise<void> {
+    if (conti && dip.adesso() - conti.quando < (conti.righe && !contoNuovo ? CONTI_VALGONO_MS : CONTI_RIPROVA_MS)) return
+    contiInArrivo ??= leggiImpostazioni()
+      .then((imp) => leggiConti(dip, imp.orca, memoria))
+      .then((righe) => {
+        if (!righe) orca.log('account list did not answer')
+        conti = { quando: dip.adesso(), righe: righe ?? conti?.righe ?? null }
+      })
+      .finally(() => (contiInArrivo = null))
+    return contiInArrivo
+  }
+  /** Chi dà l'account di ogni riga delle chat, da quello che si è letto finora. */
+  const fonteConti = (aperto: boolean) =>
+    contiDelle({ schede: memoria.grezza?.schede ?? [], righe: sessioni ? (sessioni.ok ? sessioni.righe : null) : 'attesa', idDi: idDiScheda, chat: chatDeiBot(), trascrizioni: trascrizioni.sessioni, conti: conti ? (conti.righe ?? 'elenco') : 'attesa', aperto })
+  /** Le chat dei bot, per id: il titolo, e se è la Home. */
+  function chatDeiBot(): Map<string, { titolo: unknown; home: boolean }> {
+    const chat = new Map<string, { titolo: unknown; home: boolean }>()
+    for (const d of Object.values(memoria.grezza?.perBot ?? {})) for (const c of d.chat?.chats ?? []) if (c?.id) chat.set(String(c.id), { titolo: c.title, home: c.home === true })
+    return chat
+  }
+  /** Orca chiama una scheda con l'id di `worktree ps` o con quello del suo elenco: vanno bene tutti e due. */
+  const idDiScheda = (w: any): string[] => {
+    const suo = w?.path ? schedaPer(schedeApi.filter((s) => !s.host?.startsWith('runtime:')), String(w.path), dip.casa)?.id : undefined
+    return [String(w?.worktreeId ?? ''), suo ?? ''].filter(Boolean)
+  }
+
+  // I dati in più degli agenti, spenti in partenza: la preferenza, com'era all'ultimo giro, e l'account della Home di ogni bot.
+  let campiAgenti: CampiAgenti = campiAgentiDa(null)
+  let contiBot: Map<string, Conto> | null = null
+  /**
+   * Mette nelle schede della CLI il contesto (`misura`) e l'account (`conto`) di ogni agente, quelli accesi. Con le preferenze
+   * spente non fa niente. Se no legge la cronologia, l'elenco degli account e il fondo delle trascrizioni cambiate, solo se un
+   * pannello è aperto: se no vale quello che si sapeva.
+   */
+  async function conMisure(adesso: number): Promise<void> {
+    campiAgenti = campiAgentiDa(await orca.storage.get(CHIAVE_AGENTI).catch(() => null))
+    contiBot = null
+    if (!campiAgenti.conto) dimenticaConti()
+    const parte = cli.parte
+    if (!parte) return
+    const pulite = parte.schede.some((s) => s.agenti.some((g) => g.misura || g.conto)) ? parte.schede.map((s) => ({ ...s, agenti: s.agenti.map(({ misura: _, home: __, conto: ___, ...g }) => g) })) : parte.schede
+    if (!campiAgenti.contesto && !campiAgenti.conto) {
+      if (pulite !== parte.schede) cli = { ...cli, parte: { ...parte, schede: pulite } }
+      return
+    }
+    const aperto = adesso - ultimoPannello < PANNELLO_VIVO_MS
+    if (aperto) await Promise.all([cronologia(), campiAgenti.conto && leggiGliAccount()])
+    const chat = chatDeiBot()
+    const esiti = abbina(schedeGrezze, sessioni?.ok ? sessioni.righe : null, idDiScheda, chat)
+    const daiConti = campiAgenti.conto ? fonteConti(aperto) : null
+    /** Le righe di tutte le chat servono due volte: per sapere quali trascrizioni leggere, poi per l'account della Home. */
+    const righeChat = () => componiChat(memoria.grezza, { adesso, casa: dip.casa, legami: legamiNoti(memoria), conto: daiConti!.conto }).bot
+    if (daiConti) righeChat()
+    if (aperto) {
+      const servono = new Set([...[...esiti.values()].flatMap((x) => ('sessione' in x ? [x.sessione] : [])), ...(daiConti?.sessioni ?? [])])
+      await Promise.all([...servono].map((id) => leggiTrascrizione(dip, trascrizioni, id, campiAgenti.conto)))
+    }
+    const misura = (g: any): Misura => {
+      const x = esiti.get(g) ?? { manca: 'sessione' as const }
+      if ('manca' in x) return { manca: !sessioni && x.manca === 'cronologia' ? 'attesa' : x.manca }
+      const t = trascrizioni.sessioni.get(x.sessione)
+      return !t ? { manca: aperto ? 'trascrizione' : 'attesa' } : t.percorso ? misuraDa(t.uso) : { manca: 'trascrizione' }
+    }
+    if (daiConti) {
+      contiBot = new Map(righeChat().flatMap((b) => [...b.aperte, ...b.chiuse].flatMap((r) => (r.home && r.conto ? [[b.id, r.conto] as const] : []))))
+      contoNuovo = [...trascrizioni.sessioni.values()].some((t) => t.titolare && conti?.righe && !conti.righe.some((c) => c.org === t.titolare!.org))
+    }
+    const schede = pulite.map((s, i) => ({
+      ...s,
+      agenti: s.agenti.map((a, j) => {
+        const g = schedeGrezze[i]?.agents?.[j]
+        return {
+          ...a,
+          ...(campiAgenti.contesto ? { misura: misura(g), ...(chat.get(String(g?.orcaSessionId ?? ''))?.home ? { home: true as const } : {}) } : {}),
+          ...(daiConti ? { conto: daiConti.conto({ chiave: '', g, titoli: [], programma: '', server: Boolean(schedeGrezze[i]?._server) }) } : {})
+        }
+      })
+    }))
+    cli = { ...cli, parte: { ...parte, schede } }
+  }
+  /**
+   * Mette nelle schede della CLI l'inizio dell'ultima cosa detta (`detto`) dagli agenti di cui Orca non dice cosa fanno, solo
+   * con «show the text of each chat» acceso. Spento, com'è in partenza, lo toglie: quel testo non lascia il worker.
+   */
+  async function conTesto(): Promise<void> {
+    const vedi = campiDa(await orca.storage.get(CHIAVE_CAMPI).catch(() => null)).anteprima
+    const parte = cli.parte
+    if (!parte || (!vedi && !parte.schede.some((s) => s.agenti.some((g) => g.detto)))) return
+    const schede = parte.schede.map((s, i) => ({
+      ...s,
+      agenti: s.agenti.map(({ detto: _, ...a }, j) => {
+        const detto = vedi && !a.cosaFa ? dettoDi(schedeGrezze[i]?.agents?.[j], schedeGrezze[i]?._server ? '' : dip.casa) : ''
+        return detto ? { ...a, detto } : a
+      })
+    }))
+    cli = { ...cli, parte: { ...parte, schede } }
+  }
+  /**
+   * Il quadro da mandare al pannello. Può essere di un giro fatto quando il testo delle chat era ancora acceso: la preferenza si
+   * rilegge adesso, a quadro pronto, e se è spenta il testo non parte.
+   */
+  async function daMandare(q: Quadro): Promise<Quadro> {
+    if (!q.progetti.some((p) => p.agenti.some((a) => a.detto))) return q
+    if (campiDa(await orca.storage.get(CHIAVE_CAMPI).catch(() => null)).anteprima) return q
+    return { ...q, progetti: q.progetti.map((p) => ({ ...p, agenti: p.agenti.map(({ detto: _, ...a }) => a) })) }
+  }
+  /** Con la preferenza spenta non resta in memoria nessun account, né di chi è una trascrizione. */
+  function dimenticaConti(): void {
+    conti = null
+    contoNuovo = false
+    for (const t of trascrizioni.sessioni.values()) delete t.titolare
+  }
+  /** Le righe con i campi accesi in «[ prefs ]». Tutti spenti, com'è in partenza: non si legge niente di più. */
+  async function elencoConCampi(q: Quadro): Promise<ElencoChat> {
+    // La preferenza si rilegge ogni volta: così una spunta vale subito, anche dove Orca non dice che lo storage è cambiato.
+    const vedi = campiDa(await orca.storage.get(CHIAVE_CAMPI).catch(() => null))
+    const conAccount = campiAgentiDa(await orca.storage.get(CHIAVE_AGENTI).catch(() => null)).conto
+    if (!vedi.modello && !vedi.token && !conAccount) return elencoChat(q, vedi.anteprima)
+    const [righe] = await Promise.all([cronologia(), conAccount && leggiGliAccount()]), chieste = new Set<string>()
+    const dettagli: Dettagli = ({ scheda, titoli, operaio }) => {
+      if (!vedi.modello && !vedi.token) return {}
+      const s = sessioneDi(righe, idDiScheda(scheda), titoli)
+      if (vedi.modello && s?.agente === 'claude') chieste.add(s.id)
+      const modello = (s && trascrizioni.sessioni.get(s.id)?.modello) || operaio
+      return { ...(vedi.modello && modello ? { modello } : {}), ...(vedi.token && s?.token ? { token: s.token } : {}) }
+    }
+    const daiConti = conAccount ? fonteConti(true) : null
+    const elenco = elencoChat(q, vedi.anteprima, dettagli, daiConti?.conto)
+    if (!vedi.modello && !daiConti) return elenco
+    // Il primo passaggio ha detto di quali sessioni servono il modello o l'account: solo quelle trascrizioni si guardano.
+    await Promise.all([...new Set([...chieste, ...(daiConti?.sessioni ?? [])])].map((id) => leggiTrascrizione(dip, trascrizioni, id, conAccount)))
+    return elencoChat(q, vedi.anteprima, dettagli, daiConti?.conto)
   }
 
   /** I server abbinati ascoltati nell'ultimo giro sulla CLI. */
@@ -394,6 +582,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
   try {
     ;(orca.storage as { onDidChange?: (fn: (cambio: { key?: string } | null) => void) => unknown }).onDidChange?.((cambio) => {
       if (!cambio || typeof cambio.key !== 'string' || cambio.key === CHIAVE_MODELLI) etichette = undefined
+      if (cambio?.key === CHIAVE_AGENTI || cambio?.key === CHIAVE_CAMPI) chiedi(false)
     })
   } catch {
     // Un Orca senza questo evento: la scelta arriva al prossimo giro completo.
@@ -1068,14 +1257,19 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
    * sul computer dove vive il bot. Il bot dev'essere uno di quelli che `bot list` ha dato, sul computer che il pannello dice;
    * l'id della chat deve avere la forma di un id di chat. Se Orca la porta davanti basta così; altrimenti (un'Orca che non ha
    * il comando, un no, una scadenza, un bot di un server abbinato, dove «davanti» è la finestra del server) si apre anche la
-   * casa del bot, come prima di questo comando, e se la chat non si è aperta lo si dice.
+   * casa del bot, come prima di questo comando, e se la chat non si è aperta lo si dice. Un server che non ha risposto da
+   * meno di un minuto non si richiede, come nei giri.
    */
   async function apri(b: Bersaglio): Promise<{ aperto: boolean; come?: 'terminale' | 'scheda' | 'chat'; motivo?: string }> {
     const chat = typeof b?.chat === 'string' && ID_CHAT.test(b.chat) ? b.chat : ''
-    const server = typeof b?.server === 'string' && NOME_SERVER.test(b.server) ? b.server : ''
+    // Senza server, o vuoto: questo computer. Un server detto ma malformato non diventa mai questo computer: non si apre niente.
+    const detto: unknown = b?.server ?? ''
+    if (detto !== '' && !(typeof detto === 'string' && NOME_SERVER.test(detto))) return { aperto: false, motivo: 'Cannot find this tab in Orca.' }
+    const server = detto as string
     const suo = chat && typeof b?.bot === 'string' && ID_BOT.test(b.bot) ? (memoria.grezza?.bots ?? []).find((x: any) => String(x?.id).toLowerCase() === String(b.bot).toLowerCase() && (serverDi(x)?.via ?? '') === server) : undefined
     if (!suo) return apriScheda(b)
-    const esito = await apriChat(dip, eseguibileBuono(dip, (await leggiImpostazioni()).orca, memoria), { bot: String(suo.id), chat, ...(server ? { server } : {}) })
+    const muto = server && memoria.muti[server] !== undefined && dip.adesso() - memoria.muti[server] < RIPROVA_SERVER_MS
+    const esito: EsitoChat = muto ? { aperta: false, motivo: `the paired server “${server}” is not answering` } : await apriChat(dip, eseguibileBuono(dip, (await leggiImpostazioni()).orca, memoria), { bot: String(suo.id), chat, ...(server ? { server } : {}) })
     if (esito.aperta && esito.attiva && !server) return { aperto: true, come: 'chat' }
     const casa = await apriScheda(b)
     const nome = corto(String(suo.name ?? 'the bot'), 40)
@@ -1176,11 +1370,61 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
 
   orca.panels.handle('regia.quadro', async () => {
     visto()
-    return quadro ?? (await aggiorna())
+    return daMandare(quadro ?? (await aggiorna()))
   })
-  orca.panels.handle('regia.aggiorna', () => {
+  orca.panels.handle('regia.aggiorna', async () => {
     visto()
-    return tutto()
+    return daMandare(await tutto())
+  })
+  // La vista «Chats»: si risponde coi dati che ci sono; quando si apre, un giro subito porta anche le chat chiuse.
+  orca.panels.handle('regia.chat', async () => {
+    visto()
+    // Come `riposo`, si misura dall'inizio dell'ultimo giro: il pannello richiede solo quando un giro finisce, e uno lento
+    // non vuol dire che la vista era chiusa.
+    const aperta = vistaChat(ultimoGiro)
+    ultimaVistaChat = dip.adesso()
+    if (!aperta) chiedi(true)
+    return elencoConCampi(quadro ?? (await aggiorna()))
+  })
+  // «close» su una riga: solo la riga di un agente con la sua sessione, in un terminale, tra quelle a schermo. Il primo clic
+  // riceve una conferma, che vale un minuto e una volta sola per quell'agente com'è adesso; il secondo la rimanda, e solo
+  // allora parte qualcosa. Una per agente: chiederla di nuovo annulla quella di prima.
+  const inChiusura = new Set<string>()
+  const conferme = new Map<string, { gettone: string; quando: number; visto: AgenteVisto }>()
+  const scaduta = (quando: number) => Math.abs(dip.adesso() - quando) > CONFERMA_VALE_MS
+  orca.panels.handle('regia.chiudi', async (chiesta) => {
+    visto()
+    const chiave = typeof chiesta?.chiave === 'string' ? chiesta.chiave : ''
+    // Due clic, o due pannelli: una chiusura sola.
+    if (inChiusura.has(chiave)) return { chiuso: false, motivo: 'Already closing it.' }
+    if (chiesta?.conferma === undefined) {
+      const riga = quadro && chiave ? elencoChat(quadro).progetti.flatMap((p) => p.aperte).find((r) => r.chiave === chiave) : undefined
+      const suo = riga?.chiudibile && riga.genere === 'agente' ? agenteDaChiudere((memoria.grezza?.schede ?? []).filter((w: any) => !w?._server), chiave) : null
+      if (!suo) return { chiuso: false, motivo: 'Only an agent with its own session, in a terminal of this computer, can be closed from here.' }
+      for (const [k, c] of conferme) if (scaduta(c.quando)) conferme.delete(k)
+      const gettone = randomUUID(), com = agenteVisto(suo)
+      conferme.set(chiave, { gettone, quando: dip.adesso(), visto: com })
+      return { chiuso: false, conferma: gettone, lavora: com.stato === 'working' }
+    }
+    const data = conferme.get(chiave)
+    if (!data || data.gettone !== chiesta.conferma || scaduta(data.quando)) return { chiuso: false, motivo: 'That confirmation is not valid any more. Nothing was closed: click close again.' }
+    conferme.delete(chiave)
+    inChiusura.add(chiave)
+    try {
+      const motivo = await chiudiTerminaleDi(dip, (await leggiImpostazioni()).orca, memoria, chiave, data.visto)
+      if (motivo === CHIUSURA_INCERTA) {
+        // Può essersi chiuso lo stesso: il giro che parte adesso dice com'è andata.
+        chiedi(true)
+        return { chiuso: false, incerto: true as const, motivo }
+      }
+      if (motivo) return { chiuso: false, motivo }
+      // La riga se ne va subito; il giro che parte adesso rilegge com'è davvero.
+      for (const w of memoria.grezza?.schede ?? []) if (!w?._server && Array.isArray(w?.agents)) w.agents = w.agents.filter((g: any) => chiaveAgente(g) !== chiave)
+      chiedi(true)
+      return { chiuso: true }
+    } finally {
+      inChiusura.delete(chiave)
+    }
   })
   orca.panels.handle('regia.apri', (bersaglio) => apri(bersaglio))
   // Un'opzione premuta nella coda: la scelta va al bot dell'impostazione, se c'è. Solo da un clic nel pannello, mai da un giro.

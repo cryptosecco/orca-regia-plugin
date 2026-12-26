@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+It asks for one more capability, `history:read`, so updating needs a new approval, and it needs Orca 1.4.291 or newer.
+
+### New
+
+- **A Chats view**: one row per chat, with one status (Needs you, Working, Failed, Done, Idle) and the reason for it, with the agents outside the bots' homes by project below. N, Shift+N, J, K, the arrows, Enter, 1 to 5 and Esc work in that view. Its behaviour, and parts of its code, come from Mission Control by Junior Sartori (MIT, see NOTICE.md).
+- **Close an agent's terminal from the Chats view**, after a confirm in the row. Only an agent with its own session, in a terminal of this computer; never a chat. The confirmation is good once, for one minute, for that agent as it was.
+- **Model, tokens and text of each chat**, three boxes in **[ prefs ]**, off at first.
+- **Context use without a state file**, off at first: the numbers of the last reply in each Claude Code transcript. Only numbers reach the panel.
+- **The last recorded account of each chat**, off at first: the Claude organization its transcript names last.
+- **The server's name** is written on every tile of a bot on a paired server, not only on hover.
+
+### Changed
+
+- **What an agent said is shown only with "show the text of each chat" on.** Without `programStatus`, 0.9.7 fills the line that says what an agent is doing with the first line of its last message, for everyone. That box, off at first, now decides it. With it on, that text still never goes into the Queue or a notification.
+- **A box unticked in [ prefs ] takes effect at the click**, and a choice that could not be saved says so.
+- **The Office card with no state file** keeps the account and the context use when they are turned on.
+
+### Fixed
+
+- **The panel really waits two minutes for the picture.** The limit was passed in the wrong place, so Orca's default of 30 seconds still applied.
+- **Commands for this computer stay on this computer**, also when Orca was started with `ORCA_ENVIRONMENT`, `ORCA_PAIRING_CODE` or `ORCA_REMOTE_PAIRING` set.
+- **A chat counts as opened only when Orca's answer names that chat**, and a click that names a malformed server opens nothing. A paired server that did not answer in the last minute is not asked again by a click.
+- **A named pipe in place of a file is refused at once**: pictures, the state file, `bot.json` and transcripts.
+
 ## 0.9.7 — 2026-12-24
 
 It asks for the same capabilities and settings as 0.9.6, so updating needs no new approval. It runs one more command of the Orca CLI, and only when you click a chat link: `orca bot chats open`, see below.

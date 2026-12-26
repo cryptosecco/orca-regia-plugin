@@ -141,7 +141,7 @@ export const ZH = {
     goTo: (laCoda) => `前往${laCoda}`,
     working: (n) => `${n} 个工作中`
   },
-  schede: { overview: '总览', queue: '队列', flows: '流转', office: '办公室', overlaps: '重叠', hierarchy: '层级结构' },
+  schede: { overview: '总览', chats: '聊天', queue: '队列', flows: '流转', office: '办公室', overlaps: '重叠', hierarchy: '层级结构' },
 
   stat: {
     noData: '没有数据：不会凭空编造',
@@ -558,8 +558,26 @@ export const ZH = {
       notYet: '文件里没有上下文数据',
       unknown: '文件里没有上下文数据',
       noSession: '没有打开的会话',
-      noHome: '没有它的 Home 聊天的读数'
+      noHome: '没有它的 Home 聊天的读数',
+      programma: '不是 Claude Code 聊天',
+      server: '在已配对的服务器上',
+      cronologia: 'Orca 的会话历史没有响应',
+      sessione: 'Orca 的历史中没有与它对应的会话',
+      ambigua: '有不止一个会话与它对应',
+      trascrizione: '没有找到它的会话记录',
+      compattata: '刚刚压缩过，还没有新的回复',
+      nessuna: '还没有回复',
+      lontana: '最近一次回复太靠前，没有读到',
+      attesa: '还没有读取',
+      home: '没有打开的 Home 聊天',
+      finestra: '窗口大小未知'
     },
+    prefsHead: '智能体',
+    prefShow: '显示上下文用量',
+    prefWhere: '默认关闭。面板打开时，会向 Orca 查询智能体会话历史，并读取 Claude Code 自身会话记录的末尾：只取最近一次回复的数字，从不发送文字内容。如果设置了状态文件，则以它的数字为准。',
+    tokensOnly: (n) => `已用上下文：${n} token。无法确定这个模型的窗口大小，因此不显示百分比。`,
+    unknownWindow: '窗口大小未知',
+    unknownWindowWhat: '已知用了多少 token，但不知道这个模型能容纳多少，因此不显示百分比。',
     stoppedSince: (hm) => `状态文件已停止：自 ${hm} 起未更新`,
     clickChat: CLICK + '它的聊天',
     clickTerminal: CLICK + '它的终端',
@@ -577,7 +595,31 @@ export const ZH = {
     legend: '最满的排在最前；两条标记分别是 60% 和 80%。',
     noData: '没有数据',
     officeNote: ' 头像周围的边框是同一个上下文计量条：从左下角顺时针填充，60% 以下为绿色，60% 起为琥珀色，80% 起为红色，数字显示在名字下方；没有数据时边框保持原样。',
-    how: () => 'Bot 和智能体排在一起，上下文窗口最满的在最前。进度条是已用上下文占模型窗口的比例，有 60% 和 80% 两条固定标记；最后一列是该会话在做什么以及持续了多久。两个数字都来自可选的状态文件，由写入它的程序测得：没有这些数字的会话列在最下面，用一条横线表示，绝不显示编造的数字。Bot 的数字取自它的 Home 聊天，也就是名为“Home”的会话；它的其他聊天各占一行，以聊天名称命名；没有 Home 会话的 Bot 就没有数字。点击某一行会打开对应的聊天或终端。'
+    how: (q) => 'Bot 和智能体排在一起，上下文窗口最满的在最前。进度条是已用上下文占模型窗口的比例，有 60% 和 80% 两条固定标记；最后一列是该会话在做什么以及持续了多久。' + (q?.fonti.trascrizioni ? 'token 数取自 Claude Code 自身会话记录中的最近一次回复，窗口大小取自其文档对该模型的说明；如果可选的状态文件包含某个会话，则两者都以它为准。Claude Code 可能在窗口远未用满时就压缩聊天。' : '两个数字都来自可选的状态文件，由写入它的程序测得：') + '没有这些数字的会话列在最下面，用一条横线表示，绝不显示编造的数字。Bot 的数字取自它的 Home 聊天，也就是名为“Home”的会话；它的其他聊天各占一行，以聊天名称命名；没有 Home 会话的 Bot 就没有数字。点击某一行会打开对应的聊天或终端。'
+  },
+
+  conto: {
+    label: '最后记录的账号',
+    is: (who) => `最后记录的账号：${who}`,
+    ofHome: (who) => `其 Home 聊天最后记录的账号：${who}`,
+    org: (name) => `组织 ${name}`,
+    orgOf: (name) => `${name} 的组织`,
+    who: (email, org) => `${org ? `组织 ${org}，Orca 在其中只知道 ${email}` : `${email} 的组织`}；具体是谁未经确认`,
+    why: {
+      server: '在已配对的服务器上',
+      cronologia: 'Orca 的会话历史没有响应',
+      sessione: 'Orca 的历史中没有与它对应的会话',
+      ambigua: '有不止一个会话与它对应',
+      trascrizione: '没有找到它的会话记录',
+      titolare: '它的会话记录没有说明',
+      sconosciuto: '不是 Orca 已知的账号',
+      condivisa: '该组织中有不止一个账号',
+      elenco: 'Orca 的账号列表没有响应',
+      attesa: '还没有读取',
+      home: '没有 Home 聊天'
+    },
+    prefShow: '显示最后记录的账号',
+    prefWhere: '默认关闭。面板打开时，会读取每份 Claude Code 会话记录最后写明的组织，并在“orca account list”中找到它。显示的是该组织：由其中哪个人运行未经确认，而且切换到其他账号可能没有被记录。完整邮箱只显示在悬停提示中。'
   },
 
   gerarchia: {
@@ -674,6 +716,62 @@ export const ZH = {
     treeHelp: '每个团队一个框。框内，每个 Bot 挂在它汇报对象的下方；最上面一行向你汇报。卡片上的红色标签表示规则之外的情况：“↗ 你”是某个 Bot 没有找它的负责人而直接问了你，“↗”加名字是它给不应写消息的 Bot 发了消息。把鼠标移到卡片上，或用 Tab 键选中它，就会出现一条从发送方到接收方的红线；点击标签可让这条线一直显示。团队和层级在“层级结构”视图里修改。'
   },
 
+  chat: {
+    home: 'Home',
+    newChat: '新聊天',
+    ofBots: 'Bot 的聊天',
+    nOpen: due('个已打开'),
+    agents: '其他智能体（按项目）',
+    elsewhere: '其他位置',
+    openChat: '在 Orca 中打开此聊天',
+    fold: '收起',
+    unfold: '展开',
+    filterBy: '只显示这些聊天',
+    filterKey: (n) => `只显示这些，再按一次取消（按键 ${n}）`,
+    keys: 'N / Shift+N 下一个等你处理的 · J K 或 ↑ ↓ 移动 · Enter 打开或收起 · 1–5 筛选 · Esc 清除',
+    none: '还没有 Bot 或智能体。',
+    noneOpen: '没有打开的聊天',
+    noneMatch: '没有处于这些状态的已打开聊天。',
+    showClosed: (n) => `▸ 最近关闭的 ${n} 个`,
+    hideClosed: '▾ 最近关闭',
+    via: (bot) => `由 ${bot} 启动`,
+    tokens: (n) => `${n} token`,
+    close: '关闭',
+    closeOf: (title) => `关闭 ${title} 的终端`,
+    closeTitle: '关闭此智能体的终端',
+    closeAsk: '关闭此终端？其中的智能体会停止。',
+    closeAskWorking: '关闭此终端？其中的智能体正在工作，会被停止。',
+    closeYes: '关闭终端',
+    closeNo: '取消',
+    closing: '正在关闭…',
+    closed: '终端已关闭。',
+    notClosed: (reason) => `未关闭。${reason}`,
+    askFailed: '插件没有回应：请再次点击关闭。',
+    closeUnknown: 'Orca 没有回应：请查看该终端，它可能已经关闭。',
+    prefsHead: '聊天视图',
+    prefModel: '显示每个聊天的模型',
+    prefTokens: '显示每个聊天的 token 用量',
+    prefPreview: '显示每个聊天的文字',
+    prefWhere: '三项默认都关闭。打开聊天视图时，模型和 token 用量会向 Orca 查询智能体会话历史；模型还会读取 Claude Code 自身会话记录的末尾。如果按工作区和标题在历史中找不到对应的聊天，则这两项都不显示。',
+    prefPreviewWhat: '文字关闭时：每行只有标题、状态及原因、程序、时间、项目和工作区，没有消息文字；标题由 Orca 提供，常常是第一条消息的开头。文字打开时：还会显示最近一条回复的最多 240 个字符；如果 Bot 的聊天还没有回复，则显示你最近一次的提问。在办公室视图和顶部数字下的列表中，如果 Orca 没有给出智能体的活动，则显示它最近一条消息的第一行，最多 90 个字符。文字只用于显示，不会保存。',
+    stati: { 'aspetta te': '等你处理', 'al lavoro': '工作中', errore: '失败', finito: '已完成', fermo: '空闲' },
+    perche: {
+      risposta: '等你回答',
+      worker: (n) => `${n} 个 Worker 在等你`,
+      item: (n) => `${n} 个事项等你处理`,
+      risponde: '正在回复',
+      workerAlLavoro: (n) => `${n} 个 Worker 运行中`,
+      turnoFallito: '上一轮失败',
+      workerFallito: (n) => `${n} 个 Worker 失败`,
+      nonLetto: '已完成，尚未阅读',
+      daPoco: '刚刚完成',
+      ferma: '',
+      senzaRiquadro: '在 Orca 中没有标签页',
+      chiusa: '已关闭'
+    },
+    help: '每个聊天一行。状态取以下第一个成立的：等你处理（它在问你、它的某个 Worker 在问你，或它的某个队列事项在等你）、工作中（正在回复，或它启动的 Worker 正在运行）、失败（上一轮失败，或半小时内有 Worker 失败）、已完成（半小时内完成，或尚未阅读）、空闲。点击会在 Orca 中打开该聊天；没有标签页或已关闭的会重新打开标签页。每个 Bot 下方是它最近关闭的五个聊天。不在 Bot 主目录中的智能体按项目分组，并标出启动它们的 Bot。'
+  },
+
   pannello: {
     heading: 'regia — 你的 Bot，实时',
     refresh: '[ 刷新 ]',
@@ -694,7 +792,8 @@ export const ZH = {
 
   prefs: {
     button: '[ 偏好 ]',
-    title: '面板偏好设置'
+    title: '面板偏好设置',
+    failed: (reason) => `偏好没有保存：${reason}。复选框显示的是已保存的设置。`
   },
   lingua: {
     label: '语言',
