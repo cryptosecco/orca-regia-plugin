@@ -14,7 +14,7 @@
 // I server Orca abbinati si leggono solo se nel menu «Paired servers» del pannello se ne sceglie uno, o tutti. Quello
 // che riguarda un bot di un server (la domanda riletta, la scelta mandata, la scheda aperta) va a quel server, o niente.
 import type { OrcaWorkerApi } from 'orca/worker'
-import { barraSalvata, leggiBarraOrca, memoriaBarra, type BarraOrca } from './gruppi-orca'
+import { barraSenzaImmagini, barraSalvata, leggiBarraOrca, memoriaBarra, type BarraOrca } from './gruppi-orca'
 import { apriChat, CASE_BOT, comandiARotazione, dipendenzeVere, dividiPercorso, eseguibileBuono, espandi, FILE_DI_CASA, ID_BOT, ID_CHAT, leggiCliAGiri, leggiFoto, leggiFotoDeiServer, leggiItem, mandaSposta, leggiMotore, leggiRegistro, leggiSandbox, leggiSchedeDi, depositoOrca, mandaRegola, mandaRichiestaPriorita, mandaScelta, rigaRifiuto, type Rifiuto, memoriaCli, memoriaDeposito, SANDBOX, FORSE, type Dipendenze, type Presa } from './fonti'
 import { anteprimaSposta, chiesteDa, chiesteVive, type MossaChiesta, unaMossa, attesaNuove, avatarDi, livelliSceltiDa, type LivelliScelti, idIgnoto, botScelteDa, chatDiGruppo, chiaveDellaVoce, chiaveScelta, botDellaChiaveScelta, improntaDomanda, titoloItem, RICARICA_PANNELLO, senzaImpronta, stessiQuesiti, prioritaDa, prioritaVive, visteDa, visteNuove, type Ingressi, type PrioritaScelta, DI_CHI_CHIEDE, componi, corto, destinoScelte, fotoDi, gerarchiaDa, improntaRegole, legamiDa, legamiTra, linguaSceltaDa, messaggioScelta, regolePerBot, richiestePriorita, squadreCon, leadDa, leadDaGerarchia, leadVivi, tenendoGliAssenti, teamDa, testoAvvisoViolazioni, unisciLegami, violazioniNuove, NOME_SERVER, normaCli, normaDomanda, normaMotore, normaSandbox, orchestratoreTra, vociDellaFila, proveFinite, quesitiDi, richiestaScelta, schedaPer, schedeApribili, cartellaDi, scelteVive, serverDi, serverLetto, serverSceltoDa, testoAvviso, voceBarra, type FotoBot, type Legame, type ParteCli, type Squadre } from './norma'
 import { applicaAvvio, avvioDi, avvioIniziale, avvioSalvatoDa, CHIAVE_AVVIO, comeArriva, proponiCoordinatore, valoreCodaBot, type AvvioSalvato } from './avvio'
@@ -1603,7 +1603,7 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
         letta = true
         if (JSON.stringify(nuova) !== JSON.stringify(ultimaBarra)) {
           ultimaBarra = nuova
-          await scrivi(CHIAVE_BARRA, nuova).catch((e) => orca.log('gruppi: ' + messaggio(e)))
+          await scrivi(CHIAVE_BARRA, barraSenzaImmagini(nuova)).catch((e) => orca.log('gruppi: ' + messaggio(e)))
         }
       } else barraGuasta ??= adesso
     } catch {

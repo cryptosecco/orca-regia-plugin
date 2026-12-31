@@ -1301,3 +1301,18 @@ button.fin:hover { background: var(--pan2); }
 .nodo .ruolo.anche, .nodo.acceso .ruolo.anche { fill: var(--blu); font-weight: 600; }
 .avatar.anche-lavoro .schermo { fill: var(--blu); filter: drop-shadow(0 0 3px var(--blu)); }
 .pip-l.anche-l { box-shadow: -3px 0 0 var(--blu); margin-left: 3px; }
+
+/* Blocco icona di gruppo della barra di Orca: tinta, monogramma e nessun bordo ereditato. */
+.nodo .ritratto rect.fondo-gruppo, .nodo.previsto .ritratto rect.fondo-gruppo, .albero .nodo.snodo-team .ritratto rect.fondo-gruppo {
+  fill: var(--gruppo-fondo, var(--sup));
+  fill-opacity: var(--gruppo-opacita, 1);
+  stroke: none;
+  filter: none;
+  stroke-dasharray: none;
+}
+.nodo .ritratto rect.fondo-gruppo-lettere { fill: var(--gruppo-bg-d); }
+html.light .nodo .ritratto rect.fondo-gruppo-lettere { fill: var(--gruppo-bg-l); }
+.nodo .ritratto text.lettere-gruppo { font-family: inherit; font-weight: 600; fill: var(--gruppo-fg-d); stroke: none; }
+html.light .nodo .ritratto text.lettere-gruppo { fill: var(--gruppo-fg-l); }
+.nodo svg.icona-lucide > * { stroke: inherit; stroke-width: 2; stroke-dasharray: none; }
+.nodo svg.icona-lucide > rect { fill: none; }

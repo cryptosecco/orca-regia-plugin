@@ -949,7 +949,7 @@ const TESTI = {
     subOrca: (n) => `${n} levels, inside every group. Pick the lead of a group in its card above; the other bots go below.`,
     subOrcaFlat: (n) => `${n} levels: every bot of a group reports to you. Add a level to get a lead in each group.`,
     ruleBaseOrca: 'Always: in every group the bots report to the level right above them, and the lead reports to you. A bot in no group answers you directly.',
-    helpOrca: 'The teams are the groups of the Orca sidebar, in the same order, pinned ones first: Regia reads them and never changes them. A Lucide icon of a group is not drawn here; an emoji or letters are. In every group one bot is the lead: the one you pick, or the first bot of the group in Orca’s order; the choice is saved per group and forgotten when that bot leaves the group. The other bots of the group report to it. A bot in no group has no lead and answers you directly. “Outside the rules” lists a bot that has an open question for you while it should go through its lead, and a message between two bots that may not write to each other (only messages after the hierarchy was last saved). When the sidebar is not sorted by hand, Regia still shows the saved order. If Orca stops giving the groups, the last ones read stay, marked “not updated”. Everything here is saved in the plugin’s storage; nothing reaches a bot until you confirm “Apply to bots”.',
+    helpOrca: 'The teams are the groups of the Orca sidebar, in the same order, pinned ones first: Regia reads them and never changes them. Group header cards use the fixed icon unless "Use Orca Bots folder icon" is chosen in preferences. In every group one bot is the lead: the one you pick, or the first bot of the group in Orca’s order; the choice is saved per group and forgotten when that bot leaves the group. The other bots of the group report to it. A bot in no group has no lead and answers you directly. “Outside the rules” lists a bot that has an open question for you while it should go through its lead, and a message between two bots that may not write to each other (only messages after the hierarchy was last saved). When the sidebar is not sorted by hand, Regia still shows the saved order. If Orca stops giving the groups, the last ones read stay, marked “not updated”. Everything here is saved in the plugin’s storage; nothing reaches a bot until you confirm “Apply to bots”.',
     treeLoose: 'not in a group',
     treeLooseN: (n) => `Not in a group: ${n}`,
     treeGroup: (nome, n) => `Group ${nome}: ${n}`,
@@ -998,6 +998,11 @@ const TESTI = {
 
   // What an agent runs on: platform and model (models.js), and the panel preferences for it.
   // The gear in the top bar and its box of preferences (prefs.js): one section per subject. `button` is its tooltip and name.
+  iconaGruppo: {
+    title: 'Team icon',
+    defaultLabel: 'Default icon',
+    orcaLabel: 'Use Orca Bots folder icon'
+  },
   prefs: {
     button: 'preferences',
     title: 'Panel preferences',
