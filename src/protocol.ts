@@ -169,6 +169,8 @@ export type Bot = {
   specialita: string
   /** La sessione del bot nella sua casa, se Orca la elenca: dice se sta lavorando adesso. */
   sessione: { stato: string; da: number | null; percorso: string; terminale: string | null } | null
+  /** Una chat del bot nella sua casa che sta lavorando adesso (anche non quella in `sessione`), col suo inizio; `null` se nessuna lavora. */
+  sessioneLavoro?: { da: number | null } | null
   /**
    * La Home Chat del bot come la dà `bot chats`: il suo id; se è ancora vuota (né una richiesta né una risposta); la sua
    * ultima attività (ms; null se la CLI non la dà); e quando la si è letta (manca: non si sa). Manca del tutto se la CLI

@@ -1091,7 +1091,9 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
     const diQui = (s: Scheda): boolean => (s.server ?? '') === (server ? (server.via ?? false) : '')
     const suo = (s: Scheda, i: number): boolean => diQui(s) && (s.bot === nome || spaziId.has(idScheda[i]) || spaziNome.has(s.nome))
     const casaBot = schede.find((s) => diQui(s) && s.progetto === 'Bots' && (s.bot === nome || s.nome === nome))
-    const sessione = casaBot?.agenti[0]
+    // Come nell'Ufficio (`scegliSessione`): la chat più viva del bot, non la prima dell'elenco (che può essere finita).
+    const sessione = scegliSessione(casaBot?.agenti ?? [])
+    const sessioneLavoro = casaBot?.agenti.find((a) => a.stato === 'al lavoro')
     const chatHome = chat.find((c) => c?.home === true && c.id)
     // Le chat di gruppo in cui sta: il titolo è quello del gruppo, uguale per i suoi membri.
     const gruppi = [...new Set(chat.filter((c) => chatDiGruppo(c) && c.closed !== true).map((c) => rigaPulita(c.title, 40)).filter(Boolean))].slice(0, 8)
@@ -1118,6 +1120,7 @@ export function normaCli(grezza: CliGrezza, casa = ''): ParteCli {
       agente: nomeAgente(b.agent),
       specialita: corto(b.specialty, 150, casa),
       sessione: casaBot && sessione ? { stato: sessione.stato, da: sessione.da, percorso: casaBot.percorso, terminale: sessione.terminale } : null,
+      sessioneLavoro: sessioneLavoro ? { da: sessioneLavoro.da } : null,
       // Vuota solo se la CLI lo dice (`null` in tutti e due i campi): una che non li dà non toglie niente.
       ...(chatHome ? { chatHome: { id: String(chatHome.id), vuota: chatHome.lastAsked === null && chatHome.lastSaid === null, ultima: ms(chatHome.lastActivityAt), ...(typeof dati.chatAlle === 'number' ? { letta: dati.chatAlle } : {}) } } : {}),
       ...(casaBot?.percorso ? { casaPercorso: casaBot.percorso } : {}),
@@ -1475,6 +1478,15 @@ export function ufficioDaSchede(schede: Scheda[]): Progetto[] {
 const PESO_SESSIONE: Record<string, number> = { 'aspetta te': 0, 'al lavoro': 1, errore: 2 }
 
 /**
+ * La sessione che rappresenta un bot fra quelle della sua casa: prima quella che chiede a te, poi quella al lavoro,
+ * infine le altre; a parità di stato, la più recente. La stessa scelta vale per l'avatar dell'Ufficio e per `sessione` del bot.
+ */
+export function scegliSessione<T extends { stato: string; da?: number | null; daSecondi?: number | null }>(sessioni: readonly T[], adesso = Date.now()): T | undefined {
+  const quando = (a: T): number => a.da ?? (a.daSecondi != null ? adesso - a.daSecondi * 1000 : 0)
+  return [...sessioni].sort((x, y) => (PESO_SESSIONE[x.stato] ?? 3) - (PESO_SESSIONE[y.stato] ?? 3) || quando(y) - quando(x))[0]
+}
+
+/**
  * Come si chiama la sessione della Home Chat di un bot: «Home», il titolo che le dà Orca, con due parole in più che
  * Claude Code aggiunge quando quel nome è già preso («Home-quiet-river»). Ogni altro nome è un'altra chat.
  */
@@ -1545,12 +1557,11 @@ export function unAvatarPerBot(progetti: Progetto[], bot: Bot[], adesso = Date.n
     const b = (casa && li.find((x) => x.casa === casa)) || li.find((x) => x.nome.toLowerCase() === a.nome.toLowerCase())
     return b ? 'id:' + b.id : 'nome:' + (a.server ? `${a.server}/` : '') + (casa ?? a.nome.toLowerCase())
   }
-  const quando = (a: Agente): number => a.da ?? (a.daSecondi !== null ? adesso - a.daSecondi * 1000 : 0)
   const gruppi = new Map<string, Agente[]>()
   for (const p of progetti) for (const a of p.agenti) if (a.bot) gruppi.set(chi(a), [...(gruppi.get(chi(a)) ?? []), a])
   const resta = new Map<Agente, Agente>()
   for (const [chiave, sessioni] of gruppi) {
-    const scelta = [...sessioni].sort((x, y) => (PESO_SESSIONE[x.stato] ?? 3) - (PESO_SESSIONE[y.stato] ?? 3) || quando(y) - quando(x))[0]
+    const scelta = scegliSessione(sessioni, adesso)!
     const conclusi = sessioni.filter((a) => a.subConclusi !== null)
     const avatar = sessioni.length === 1 ? scelta : { ...scelta, subAttivi: sessioni.reduce((n, a) => n + a.subAttivi, 0), ...righeSub(sessioni), subConclusi: conclusi.length ? conclusi.reduce((n, a) => n + (a.subConclusi ?? 0), 0) : null }
     const chat = bot.find((b) => 'id:' + b.id === chiave)?.chatHome

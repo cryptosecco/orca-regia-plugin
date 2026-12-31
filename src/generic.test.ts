@@ -5,7 +5,7 @@ import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { BOTS, HOME, demoCli, demoHomes, demoSandbox, demoState } from '../demo/demo.mjs'
 import { argomentiDi, argomentiSforzo, cliDiLinux, cliDiWindows, COMANDI, envPerLaCli, eseguibileBuono, eseguibiliCli, leggiCliAGiri, leggiMascotta, leggiPfp, leggiRegistro, leggiSandbox, mascotteOrca, memoriaCli, nomeSoloEIlWorker, ORCA_APP, RIPROVA_BOT_MS, RIPROVA_SERVER_MS, MASSIMO_SFORZI, RIPROVA_SFORZO_MS, SCADENZA_SFORZO_MS, SFORZI_INSIEME, type Dipendenze, type Posto } from './fonti'
-import { componi, componiCoda, leggiTitolo, normaCli, normaDomanda, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, stessaDomanda, testoAvviso, voceBarra } from './norma'
+import { componi, componiCoda, leggiTitolo, normaCli, scegliSessione, normaDomanda, normaMotore, normaSandbox, offertaCreaBot, orchestratoreTra, ordinaProgetti, proveFinite, serverDi, stessaDomanda, testoAvviso, voceBarra } from './norma'
 import { impostazioniDa, NEUTRE, NOME, type Opzioni } from './opzioni'
 import { avvia, deactivate, GIRO_A_RIPOSO_MS, GIRO_CLI_MS, PAUSA_MASSIMA_MS, pausaCli } from './worker'
 
@@ -3654,3 +3654,67 @@ test('the same-question rule is written twice, in the worker and in the panel: b
   assert.deepEqual([stessaDomanda(v(buona), v(buona)), V.stessaDomanda(v(buona), v(buona))], [true, true])
 })
 
+
+
+test('a bot overview takes its live session, not the first (possibly finished) one in its home', async () => {
+  const V = await import('../panel/viste.js')
+  const agente = (id: string, state: string, minFa: number) => ({
+    agentType: 'claude', state, conversationName: id, stateStartedAt: new Date(NOW - minFa * MIN).toISOString(), address: `term_${id}`
+  })
+  const conCasa = (agents: unknown[]) => normaCli({
+    bots: [{ id: 'bot-sage', name: 'Sage', agent: 'claude' }],
+    perBot: { 'bot-sage': { item: { items: [] }, lavori: { workspaces: [] }, chat: { chats: [] } } },
+    schede: [{ repo: 'Bots', displayName: 'Sage', bot: 'Sage', path: `${HOME}/.orca/bots/Sage`, workspaceKind: 'folder', agents }],
+    automazioni: [], posta: []
+  }, HOME)
+
+  // Regression: agenti[0] is an old finished chat; the live one is further down the list.
+  const p1 = conCasa([agente('old', 'done', 120), agente('live', 'working', 5)])
+  const b1 = p1.bot[0]
+  assert.equal(b1.sessione?.stato, 'al lavoro')
+  assert.equal(b1.sessione?.terminale, 'term_live')
+  const html = V.tabelle({ ...quadro(), ...p1 }, NOW, {})
+  assert.ok(html.includes('stato lavoro'), 'overview badge shows the bot working')
+
+  // Priority follows the Office avatars: waiting on the user beats working, then the most recent of the same state.
+  const p2 = conCasa([agente('w', 'working', 1), agente('ask_old', 'blocked', 30), agente('ask_new', 'waiting', 2), agente('done', 'done', 0)])
+  assert.equal(p2.bot[0].sessione?.terminale, 'term_ask_new')
+  assert.equal(scegliSessione([{ stato: 'finito', da: NOW }, { stato: 'al lavoro', da: NOW - 10_000 }, { stato: 'al lavoro', da: NOW }])?.da, NOW)
+
+  // A single session and no sessions at all keep working as before.
+  const p3 = conCasa([agente('only', 'done', 10)])
+  assert.equal(p3.bot[0].sessione?.terminale, 'term_only')
+  const p4 = conCasa([])
+  assert.equal(p4.bot[0].sessione, null)
+  assert.equal(scegliSessione([]), undefined)
+})
+
+test('a bot is working when any chat of its home is at work, not only the selected session', async () => {
+  const V = await import('../panel/viste.js')
+  const base = parte().bot.find((b) => b.nome === 'Sage')!
+  const needs = { uid: 'u-work', numero: 901, titolo: 'Pick one', stato: 'needs_you', domanda: null, consegne: [], ultimaAttivita: NOW - MIN }
+  const qCon = (b: Record<string, unknown>, agenteStato = 'aspetta te') => {
+    const agente = { nome: 'Sage', bot: true, stato: agenteStato, cartella: '/home/sage', daSecondi: 60, subAttivi: 0 }
+    return { ...quadro(), bot: [{ ...base, item: [needs], ...b }], progetti: [{ ...quadro().progetti[0], nome: 'Bots', agenti: [agente] }], fonti: { ...quadro().fonti, ufficioDa: 'motore' } } as any
+  }
+  // Selected session waits on you (or done/still), another chat of the home works: both states show.
+  for (const stato of ['aspetta te', 'finito', 'fermo']) {
+    const q = qCon({ sessione: { stato, da: null, percorso: '/home/sage', terminale: null }, sessioneLavoro: { da: NOW - 120_000 } })
+    const html = V.tabelle(q, NOW)
+    assert.ok(html.includes('anche-lavoro'), stato)
+    assert.ok(html.includes('answering'), stato)
+    const uff = V.ufficio(q, NOW)
+    assert.ok(uff.includes('anche-l') && uff.includes('anche-lavoro'), stato)
+  }
+  // Old test objects without `sessioneLavoro` fall back to `sessione`; with nothing at work there is no false workers busy.
+  const legacyWorking = qCon({ sessione: { stato: 'al lavoro', da: NOW - 60_000, percorso: '/home/sage', terminale: null }, sessioneLavoro: undefined })
+  assert.ok(V.tabelle(legacyWorking, NOW).includes('anche-lavoro'))
+  const idle = qCon({ sessione: { stato: 'aspetta te', da: null, percorso: '/home/sage', terminale: null }, sessioneLavoro: null }, 'aspetta te')
+  const htmlIdle = V.tabelle(idle, NOW)
+  assert.ok(!htmlIdle.includes('anche-lavoro') && !htmlIdle.includes('answering'))
+  assert.ok(!V.ufficio(idle, NOW).includes('anche-lavoro'))
+  // Data layer: `sessioneLavoro` is computed from all home sessions, not just `agenti[0]`.
+  const p = parte()
+  const sage = p.bot.find((b) => b.nome === 'Sage')!
+  assert.equal('sessioneLavoro' in sage, true)
+})
