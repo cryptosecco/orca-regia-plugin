@@ -8,6 +8,7 @@ import { avviaColori, sezioneColori } from './colors.js'
 import { sezioneModelli, PREF_MODELLI } from './models.js'
 import { montaPrefs, sezioneGruppi, sezioneSposta } from './prefs.js'
 import { avviaLingua, sezioneLingua } from './lingua.js'
+import { avviaIconaGruppo, sezioneIconaGruppo } from './icona-gruppo.js'
 
 // L'avvio guidato (avvio.js) arriva da viste.js, che lo usa già: così qui non c'è un import in più da ordinare.
 const AV = V.AVVIO
@@ -35,7 +36,7 @@ let vista = 'panoramica'
 // `aperte`: le voci della coda con la domanda aperta (per uid), così un ridisegno non le richiude.
 // Della coda: `filtro` («oggi», «decidere», «corso»), `progetto` (una corsia sola; undefined: tutte) e
 // `chiuse`, le corsie richiuse, che restano nello storage del plugin (storage:own) tra una volta e l'altra.
-// Dell'Office: `lista` (l'elenco di schede al posto della mappa; resta nello storage del pannello) e `scelto` (l'avatar con la scheda aperta).
+// Dell'Office: `lista` (l'elenco di schede al posto della mappa) e `scelto` (l'avatar con la scheda aperta).
 // Della sandbox: `prova`, l'id della prova di cui è aperta la scheda (da qualsiasi vista).
 // Della coda anche `esiti`: le scelte premute in questo pannello (copiate, in invio, non riuscite, cambiate), per
 // V.chiaveScelta; quelle già inviate le sa il worker (`quadro.scelte`). Spariscono quando la domanda cambia
@@ -55,27 +56,6 @@ const scelte = { scavalco: '', lista: false, scelto: '', tipo: '', tutti: false,
 const CHIAVE_CHIUSE = 'coda.corsieChiuse'
 const CHIAVE_MODO = 'coda.modo'
 const CHIAVE_BOARD = 'coda.board'
-const CHIAVE_VISTA = 'vista'
-const CHIAVE_UFFICIO = 'ufficio.modo'
-// L'ultima vista scelta, com'è nello storage: undefined finché non si è letta e nessuno ha scelto.
-let vistaSalvata
-// La vista ricordata all'apertura finché non si è vista: la sua scheda può mancare nel primo quadro (Hierarchy senza bot,
-// quando la CLI non risponde ancora). Quando arriva ci si va, se intanto nessuno ha scelto altro.
-let daRimettere = ''
-/**
- * Ogni scelta di una vista passa da qui: si apre e si ricorda. Orca smonta il pannello quando si passa a un'altra scheda
- * della barra destra, e al ritorno lo carica da capo: `vista` da sola ripartiva sempre dalla Overview. Si scrive solo se la
- * scelta è diversa da quella salvata, mai a un ridisegno. Il ritorno automatico alla Overview (`disegnaQuadro`) non è una
- * scelta, e non passa da qui.
- */
-function apriVista(v) {
-  vista = Object.hasOwn(VISTE, v) ? v : 'panoramica'
-  daRimettere = ''
-  if (vista === vistaSalvata) return
-  vistaSalvata = vista
-  // Non salvata: la vista vale finché il pannello resta aperto, e la prossima scelta ci riprova.
-  void api.storage?.set(CHIAVE_VISTA, vista).catch(() => { vistaSalvata = undefined })
-}
 // La barra di stato e il numero sulla scheda contano come la vista: la board conta le righe della fila unica.
 const modoConti = () => (scelte.modo === 'corsie' ? 'corsie' : 'fila')
 /** I filtri della board e la colonna «Done» aperta si ricordano. Se lo storage non risponde, valgono finché il pannello resta aperto. */
@@ -249,10 +229,7 @@ function disegnaQuadro(quadro, ora) {
   // Se il file di stato è stato tolto, una vista che non ha più la sua scheda torna alla Overview. Se per un giro non si
   // legge, o non porta più il dato di nessuno, no: la vista resta e dice perché, e torna com'era quando torna lui.
   const schede = V.schede(quadro, modoConti())
-  const haScheda = (v) => schede.some(([id]) => id === v)
-  if (daRimettere && haScheda(daRimettere)) vista = daRimettere
-  if (quadro.fonti.motore.spento && !haScheda(vista)) vista = 'panoramica'
-  if (vista === daRimettere) daRimettere = ''
+  if (quadro.fonti.motore.spento && !schede.some(([id]) => id === vista)) vista = 'panoramica'
   // Intanto la sua scheda resta, al suo posto: se no nessuna è selezionata, e Overlaps scivola dove stava Context.
   if (vista === 'contesto' && !schede.some(([id]) => id === vista)) schede.splice(4, 0, ['contesto', T.contesto.tab, 0, ''])
   metti($('fonti'), V.fonti(quadro, ora), 'fonti')
@@ -437,7 +414,7 @@ function lampo(el) {
 /** `dove` è «coda» (la vista Queue, da capo e senza filtri) oppure «bot:Nome» (la sua scheda nella Panoramica). */
 function vai(dove) {
   if (dove === 'coda') {
-    apriVista('coda')
+    vista = 'coda'
     scelte.filtro = ''
     scelte.progetto = undefined
     scelte.scheda = 'tu'
@@ -452,7 +429,7 @@ function vai(dove) {
     return true
   }
   if (vista !== 'panoramica') {
-    apriVista('panoramica')
+    vista = 'panoramica'
     disegna()
   }
   const nome = dove.startsWith('bot:') ? dove.slice(4) : ''
@@ -1286,7 +1263,7 @@ document.addEventListener('click', async (evento) => {
     await carica('regia.aggiorna')
     el.disabled = false
   } else if (d.vista) {
-    apriVista(d.vista)
+    vista = d.vista in VISTE ? d.vista : 'panoramica'
     // Dal diagramma si arriva all'Ufficio anche già filtrato su chi aspetta.
     if ('stato' in d) {
       scelte.stato = d.stato
@@ -1304,10 +1281,8 @@ document.addEventListener('click', async (evento) => {
     disegna()
     if (scelte.scelto) $('scheda-agente')?.scrollIntoView({ block: 'nearest', behavior: fermo ? 'auto' : 'smooth' })
   } else if ('ufficioLista' in d) {
-    // La mappa o l'elenco: si ricorda, come il modo della Queue.
     scelte.lista = Boolean(d.ufficioLista)
     disegna()
-    void api.storage?.set(CHIAVE_UFFICIO, scelte.lista ? 'lista' : 'mappa').catch(() => {})
   } else if ('filtroCoda' in d) {
     // «all» toglie anche il progetto; gli altri filtri si sommano alla corsia scelta.
     scelte.filtro = d.filtroCoda
@@ -1598,33 +1573,29 @@ async function cambiaLingua(scelta) {
 // la sezione «colors» si ridisegna col radio giusto. Uno storage lento non tiene fermo il primo disegno più di 400 ms.
 const colori = avviaColori(api, { cambiato: () => prefs?.ridisegna() })
 // Lo stesso per la lingua scelta: se il worker tarda, si parte da quella del browser o del sistema, e la sua arriva dopo.
-await Promise.race([Promise.all([colori.pronto, lingue.pronto]), new Promise((fatto) => setTimeout(fatto, 400))])
+const iconaGruppo = avviaIconaGruppo(api, { cambiato: () => { disegna(); prefs?.ridisegna() } })
+await Promise.race([Promise.all([colori.pronto, lingue.pronto, iconaGruppo.pronto]), new Promise((fatto) => setTimeout(fatto, 400))])
 
-// Quello che il pannello ricorda, prima del primo disegno: così la Overview non lampeggia. Si legge tutto insieme, perché con
-// uno storage lento le attese non si sommino. Una lettura che non riesce vale come una chiave che manca, e non toglie le altre.
-const ricordato = async (chiave) => {
-  try {
-    return await api.storage?.get(chiave)
-  } catch {
-    return null
-  }
-}
-const [salvata, ufficio, chiuse, modo, board] = await Promise.all([CHIAVE_VISTA, CHIAVE_UFFICIO, CHIAVE_CHIUSE, CHIAVE_MODO, CHIAVE_BOARD].map(ricordato))
-// L'ultima vista guardata. Una scelta fatta intanto vince; una che non è una vista di questo pannello non conta.
-if (vistaSalvata === undefined && typeof salvata === 'string' && Object.hasOwn(VISTE, salvata)) vista = vistaSalvata = daRimettere = salvata
-// L'Office come lo si è lasciato: la mappa (il default) o l'elenco.
-scelte.lista = ufficio === 'lista'
 // Le corsie richiuse l'ultima volta.
-if (Array.isArray(chiuse)) scelte.chiuse = chiuse.filter((p) => typeof p === 'string').slice(0, 60)
+try {
+  const salvate = await api.storage?.get(CHIAVE_CHIUSE)
+  if (Array.isArray(salvate)) scelte.chiuse = salvate.filter((p) => typeof p === 'string').slice(0, 60)
+} catch {
+  // Lo storage non risponde: le corsie partono tutte aperte.
+}
+
 // La Queue come la si è lasciata: la fila unica (il default), la board o le corsie.
-scelte.modo = V.modoCoda(modo)
+try {
+  scelte.modo = V.modoCoda(await api.storage?.get(CHIAVE_MODO))
+} catch {
+  // Lo storage non risponde: la fila unica.
+}
 // I filtri della board e la colonna «Done», come li si è lasciati. Quello che non è un testo corto si scarta.
-Object.assign(scelte, BOARD.ricordate(board))
-// Un altro pannello con lo stesso storage ha scelto una vista: questo resta dov'è, ma sa che quella ricordata è cambiata, e
-// ripremere qui la scheda aperta la salva di nuovo. Orca avvisa anche chi ha scritto: per questo si rilegge.
-api.storage?.onDidChange?.((cambio) => {
-  if (cambio?.key === CHIAVE_VISTA) void ricordato(CHIAVE_VISTA).then((v) => { vistaSalvata = v ?? undefined })
-})
+try {
+  Object.assign(scelte, BOARD.ricordate(await api.storage?.get(CHIAVE_BOARD)))
+} catch {
+  // Lo storage non risponde: nessun filtro, «Done» chiusa.
+}
 
 // Il tasto «preferences» della barra: una sezione per argomento (prefs.js), ognuna con le sue preferenze salvate.
 const sezModelli = await sezioneModelli({ storage: api.storage, cambiate: (p, daFuori) => { prefModelli = p; disegna(); if (daFuori) prefs?.ridisegna() }, fallita: (perche) => avviso(T.prefs.failed(perche || T.pannello.errorWord)) })
@@ -1702,6 +1673,20 @@ const spostaPref = {
     return false
   }
 }
+// La sezione «Team icon»: l'icona della testata di un gruppo senza lead (default ·coda oppure quella di Orca).
+const iconaGruppoPref = {
+  id: 'icona-gruppo',
+  disegna: () => sezioneIconaGruppo(iconaGruppo.attuale(), T.iconaGruppo),
+  cambia: (el) => {
+    if (el.dataset.pref !== 'icona-gruppo') return false
+    void iconaGruppo.scegli(el.value).then((r) => {
+      if (!r.ok) avviso(T.prefs.failed(r.errore || T.pannello.errorWord))
+      disegna()
+      prefs?.ridisegna()
+    })
+    return true
+  }
+}
 // La sezione «Setup»: la lista dell'avvio guidato si riapre o si nasconde da qui, e le righe d'aiuto tornano. Dove
 // l'avvio non c'è la sezione non compare.
 const avvioPref = {
@@ -1712,7 +1697,7 @@ const avvioPref = {
     return false
   }
 }
-prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [linguaPref, sezModelli.sezione, coloriPref, gruppiPref, spostaPref, avvioPref] })
+prefs = montaPrefs({ tasto: $('prefs'), riquadro: $('pref-riquadro'), sezioni: [linguaPref, sezModelli.sezione, coloriPref, gruppiPref, iconaGruppoPref, spostaPref, avvioPref] })
 
 // ---------- l'avvio guidato (avvio.js): i suoi clic, tutti qui ----------
 // Ogni tasto dell'avvio porta `data-avvio`: il gesto sta in avvio.js, e qui ha solo i mezzi per chiedere al worker,
@@ -1809,5 +1794,5 @@ document.addEventListener('change', (evento) => {
   else if ('avvioAltro' in el.dataset) AV.bozzaAltro(el.value, dipAvvio)
 })
 
-// Il pannello si apre sull'ultima vista guardata; la prima volta sulla Panoramica, il diagramma dei flussi.
+// Il pannello si apre sempre sulla Panoramica: il diagramma dei flussi è la prima cosa che si vede.
 await carica()

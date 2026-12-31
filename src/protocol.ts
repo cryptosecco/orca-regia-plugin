@@ -167,13 +167,8 @@ export type Bot = {
   /** Il tipo di agente del bot, in parole («Claude Code»). Vuoto: non si sa. */
   agente: string
   specialita: string
-  /** La sessione del bot nella sua casa, se Orca la elenca: di più chat quella che vale anche per l'Office (`scegliSessione`). */
+  /** La sessione del bot nella sua casa, se Orca la elenca: dice se sta lavorando adesso. */
   sessione: { stato: string; da: number | null; percorso: string; terminale: string | null } | null
-  /**
-   * `sessione` non sta lavorando, ma nella casa del bot qualcun altro sì: un'altra sua chat (la più recente) o, con
-   * `worker`, un worker. Manca: nessun altro lavora, o il quadro è di una versione prima della 0.13.1.
-   */
-  sessioneLavoro?: { da: number | null; worker?: true }
   /**
    * La Home Chat del bot come la dà `bot chats`: il suo id; se è ancora vuota (né una richiesta né una risposta); la sua
    * ultima attività (ms; null se la CLI non la dà); e quando la si è letta (manca: non si sa). Manca del tutto se la CLI
@@ -569,7 +564,7 @@ export type Prova = {
  */
 export type Team = { id: string; nome: string; bot: string[]; origine: 'auto' | 'manuale' | 'orca'; icona?: IconaTeam; colore?: string; fissato?: true; lead?: string; leadScelto?: true }
 /** L'icona di un gruppo di Orca: un'emoji, una o due lettere, o il nome di un'icona Lucide (il pannello non la disegna). */
-export type IconaTeam = { emoji: string } | { lettere: string } | { lucide: string }
+export type IconaTeam = { emoji: string } | { lettere: string } | { lucide: string } | { immagine: string }
 
 /**
  * La barra laterale di Orca, quando i team sono i suoi gruppi. `righe`: gruppi (l'id del team) e bot sciolti (in

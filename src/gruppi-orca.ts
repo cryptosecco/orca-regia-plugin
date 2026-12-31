@@ -13,7 +13,7 @@ export const CHIAVE_GRUPPI = 'orca.botSidebarFolders.v1'
 export const CHIAVE_FISSATI = 'orca.botSidebarPins.v1'
 
 /** L'icona di un gruppo: un'emoji, una o due lettere, o il nome di un'icona Lucide (che il pannello non disegna). */
-export type IconaGruppo = { emoji: string } | { lettere: string } | { lucide: string }
+export type IconaGruppo = { emoji: string } | { lettere: string } | { lucide: string } | { immagine: string }
 /** Un gruppo di Orca. `bot`: gli id dei suoi bot, nell'ordine della barra; ogni bot sta in un gruppo solo. */
 export type GruppoOrca = { id: string; nome: string; bot: string[]; icona?: IconaGruppo; colore?: string }
 /** Una riga della barra: un gruppo (il suo id) o un bot sciolto. */
@@ -54,11 +54,33 @@ function nomeDi(v: Voce): string {
 /** Di tutte le voci lette da un file, solo le due chiavi della barra, copiate: il resto del file non resta in memoria. */
 export const soloBarra = (voci: Voce[]): Voce[] => voci.filter((v) => nomeDi(v)).map((v) => ({ chiave: v.chiave.slice(), valore: v.valore ? v.valore.slice() : null, ordine: v.ordine }))
 
-function icona(x: unknown): IconaGruppo | undefined {
+export const MASSIMO_IMMAGINE_ICONA = 200 * 1024 * 1.37
+const SRC_IMMAGINE = /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i
+/** Uno `src` data:image ammesso (formato noto e non enorme); stringa vuota se no. */
+export function immagineIcona(src: unknown): string {
+  return typeof src === 'string' && src.length > 30 && src.length <= MASSIMO_IMMAGINE_ICONA && SRC_IMMAGINE.test(src) ? src : ''
+}
+
+/** La barra senza le immagini delle icone: quella che si scrive nello storage del plugin (solo memoria per i data URI). */
+export const barraSenzaImmagini = (b: BarraOrca | null): BarraOrca | null =>
+  b
+    ? {
+        ...b,
+        gruppi: b.gruppi.map((g) => {
+          if (!g.icona || !('immagine' in g.icona)) return g
+          const { icona: _tolta, ...resto } = g
+          return resto
+        })
+      }
+    : null
+
+export function icona(x: unknown): IconaGruppo | undefined {
   // Com'è nel `localStorage`: il nome di un'icona Lucide è una stringa, le altre sono oggetti. Nella copia che Orca
   // manda al suo profilo sono tutte oggetti: si leggono tutte e due le forme.
-  const o = (typeof x === 'string' ? { type: 'lucide', name: x } : x) as { type?: unknown; name?: unknown; emoji?: unknown; text?: unknown } | null
+  const o = (typeof x === 'string' ? { type: 'lucide', name: x } : x) as { type?: unknown; name?: unknown; emoji?: unknown; text?: unknown; src?: unknown } | null
   if (!o || typeof o !== 'object') return undefined
+  const img = immagineIcona(o.type === 'image' ? o.src : undefined)
+  if (img) return { immagine: img }
   if (o.type === 'emoji' && typeof o.emoji === 'string' && riga(o.emoji, 8)) return { emoji: riga(o.emoji, 8) }
   if (o.type === 'letters' && typeof o.text === 'string' && riga(o.text, 4)) return { lettere: riga(o.text, 4) }
   if (o.type === 'lucide' && typeof o.name === 'string' && /^[A-Za-z0-9-]{1,40}$/.test(o.name)) return { lucide: o.name }
@@ -165,7 +187,8 @@ export function barraSalvata(x: unknown): BarraOrca | null {
   for (const g of b.gruppi) {
     if (!g || !testo(g.id, 256) || !testo(g.nome, 400) || !Array.isArray(g.bot) || g.bot.length > MASSIMO_CHIAVI || !g.bot.every((id) => testo(id, 36))) return null
     const ico = g.icona as { emoji?: unknown; lettere?: unknown; lucide?: unknown } | undefined
-    const icona: IconaGruppo | undefined = testo(ico?.emoji, 40) ? { emoji: ico.emoji } : testo(ico?.lettere, 20) ? { lettere: ico.lettere } : testo(ico?.lucide, 40) ? { lucide: ico.lucide } : undefined
+    const icoImg = (ico as { immagine?: unknown } | undefined)?.immagine
+    const icona: IconaGruppo | undefined = testo(ico?.emoji, 40) ? { emoji: ico.emoji } : testo(ico?.lettere, 20) ? { lettere: ico.lettere } : testo(ico?.lucide, 40) ? { lucide: ico.lucide } : immagineIcona(icoImg) ? { immagine: icoImg as string } : undefined
     gruppi.push({ id: g.id, nome: riga(g.nome, 100), bot: [...g.bot], ...(icona ? { icona } : {}), ...(typeof g.colore === 'string' && COLORE.test(g.colore) ? { colore: g.colore } : {}) })
   }
   const r = righe(b.righe), f = righe(b.fissati)
