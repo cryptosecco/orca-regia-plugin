@@ -722,17 +722,15 @@ export function statistiche(a, ora, prima = '') {
 }
 
 // ---------- lo stato di un bot, uguale nel diagramma e nelle tabelle ----------
-/** La chat del bot che ha un turno in corso: quella che vale per lui (`sessione`), o un'altra della sua casa. Null: nessuna. */
-const chatAlLavoro = (b) => (b.sessione && b.sessione.stato === 'al lavoro' ? b.sessione : b.sessioneLavoro && !b.sessioneLavoro.worker ? b.sessioneLavoro : null)
 /**
- * Lavora adesso, e come si dice: una sua chat ha un turno in corso («working»); oppure un agente lavora in un suo
- * spazio o un worker nella sua casa, o una sua consegna è in corso («workers busy»: il worker può stare in una cartella
- * che non è tra i suoi spazi, e allora di lui si vede solo la consegna). Vuoto: no.
+ * Lavora adesso, e come si dice: la sua chat ha un turno in corso («working»); oppure un agente lavora in un suo
+ * spazio, o una sua consegna è in corso («workers busy»: il worker può stare in una cartella che non è tra i suoi
+ * spazi, e allora di lui si vede solo la consegna). Vuoto: no.
  */
 const lavoroBot = (b) =>
-  chatAlLavoro(b)
+  b.sessione && b.sessione.stato === 'al lavoro'
     ? T.stato.working
-    : b.sessioneLavoro || b.worker.some((w) => w.agenti.some((g) => g.stato === 'al lavoro')) || b.item.some((i) => i.consegne.some((x) => x.stato === 'working'))
+    : b.worker.some((w) => w.agenti.some((g) => g.stato === 'al lavoro')) || b.item.some((i) => i.consegne.some((x) => x.stato === 'working'))
       ? T.stato.workersBusy
       : ''
 /**
@@ -1184,7 +1182,11 @@ function nodo({ x, y, w, h, figli = null, ora = 0, k = 'fermo', forma = 'carta',
   const ancheLavora = righe.some((r) => typeof r !== 'string')
   const riquadro = `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}"/>${ancheLavora ? `<rect class="anche-l" x="${x - w / 2 + 1}" y="${y - h / 2 + 1}" width="3" height="${h - 2}"/>` : ''}`
   let dentro, tasto = ''
-  if (forma === 'riga') {
+  if (forma === 'snodo') {
+    // Lo snodo del team senza capo: segno a sinistra centrato, nome e quanti bot in due righe a destra.
+    const s = 22, ix = x - w / 2 + 9, tx = ix + s + 8, larghi = Math.floor((w - (tx - (x - w / 2)) - 6) / 6.4)
+    dentro = `${ritrattoSvg(ico, foto, ix, y - s / 2, s, sua, emoji)}<text class="nome" x="${tx}" y="${y - 3.5}">${e(tronca(scritto0, larghi))}</text><text class="ruolo st" x="${tx}" y="${y + 10.5}">${e(stringi(righe[0] || '', larghi))}</text>`
+  } else if (forma === 'riga') {
     const s = umano ? h - 10 : h < 40 ? h - 12 : conFoto ? 30 : h >= 50 ? 24 : 20, ix = x - w / 2 + (umano ? 5 : conFoto ? 8 : 10), tx = ix + s + 9, larghi = Math.floor((w - (tx - (x - w / 2)) - 5) / 5.75)
     const yn = y - (righe.length * 12 + giuS) / 2 + 3, y0 = yn + giuS, ultima = righe.length - 1
     const faccia = (umano ? fotoUmano(ix, y - s / 2, s, umano) : ritrattoSvg(ico, foto, ix, y - s / 2, s, sua, emoji)) + (ctx ? CTX.metro(ctx, ix, y - s / 2, s, `x="${ix + s / 2}" y="${y + s / 2 + 9}" text-anchor="middle"`) : '')
@@ -1448,7 +1450,7 @@ function albero(f, largo, vista = {}) {
   const m = largo ? { tu: [450, 150], colonne: Math.min(3, a.team.length), wb: 132, minW: 92 } : { tu: [170, 128], colonne: 1, wb: 100, minW: 74 }
   // Con le zone il nome del server lo dice l'intestazione della zona: la carta non ha la riga in più.
   const Z = a.zone || null, ZT = 20, RIMANDO = 32
-  const A = { tu: 46, bot: 74 + (!Z && a.team.some((t) => t.righe.some((r) => r.nodi.some((nd) => nd.server))) ? RIGA_SERVER : 0) }, Y_TU = 29, TESTA = 22, BORDO = 8, TRA = 36, TRA_STESSA = 28, SBARRA = 72
+  const A = { tu: 46, bot: 74 + (!Z && a.team.some((t) => t.righe.some((r) => r.nodi.some((nd) => nd.server))) ? RIGA_SERVER : 0) }, Y_TU = 29, TESTA = 22, BORDO = 8, TRA = 36, TRA_STESSA = 28, SBARRA = 72, TESTA_H = 48
   const colonne = Math.max(1, m.colonne), lb = (W - 16 - (colonne - 1) * 10) / colonne
   const [xt, wt] = m.tu, yTuGiu = Y_TU + A.tu / 2
   const sfondo = [], sotto = [], accesi = [], tocchi = [], scritte = [], nodi = []
@@ -1482,7 +1484,8 @@ function albero(f, largo, vista = {}) {
     let y = TESTA + 14
     t.righe.forEach((riga) => {
       // Un rimando al capo che vive altrove è una riga bassa e larga: la faccia, il nome, e dove vive.
-      const alto = riga.rimando ? RIMANDO : A.bot, quanti = riga.rimando ? 1 : per
+      // Lo snodo di un team senza capo e' una riga bassa: la faccia a sinistra, il nome e quanti bot accanto.
+      const snodo = riga.nodi.length === 1 && riga.nodi[0].finto && !riga.rimando, alto = riga.rimando ? RIMANDO : snodo ? TESTA_H : A.bot, quanti = riga.rimando ? 1 : per
       for (let i = 0; i < riga.nodi.length; i += quanti) {
         const pezzo = riga.nodi.slice(i, i + quanti)
         const w = riga.rimando ? Math.min(190, lb - 2 * BORDO - 20) : Math.min(m.wb, (lb - 2 * BORDO - (pezzo.length - 1) * 8) / pezzo.length), tutta = pezzo.length * w + (pezzo.length - 1) * 8
@@ -1569,7 +1572,7 @@ function albero(f, largo, vista = {}) {
         const breve = l.w < 96 ? nd.stato[1].replace(T.stato.workersBusy, l.w < 80 ? T.stato.working : T.stato.workersBusy).replace(T.stato.waitingOnYou, T.stato.forYou) : nd.stato[1]
         const chat = nd.finto ? '' : azApri(nd.chat, 'bot:' + nd.nome)
         const riporta = nd.finto ? '' : b.t.sciolti ? G.treeReportsToYou : nd.sopra === null ? G.treeNoLevel : !a.conGerarchia ? '' : nd.sopra.length ? G.treeReportsTo(nd.sopra.join(', ')) : G.treeReportsToYou
-        nodi.push({ bot: nd.id || '', x: nd.x, y, w: l.w, h: l.h, k: nd.stato[0], ico: nd.ico, foto: nd.foto, sua: nd.sua, emoji: nd.emoji, ctx: nd.ctx || null, server: nd.server || '', soloSegno: Boolean(Z), id, nome: nd.nome, righe: [breve], classe: nd.finto ? 'snodo-team' : l.riga.senza ? 'previsto' : '', azione: chat, figli: figliDi(nd), ora: f.ora, dice: [nd.finto ? G.treeTeam(nd.nome, nd.stato[1]) : T.hover.botKind(nd.nome, false), nd.finto ? '' : b.t.sciolti ? G.treeLoose : nd.livello ? G.treeLevel(nd.livello, b.t.nome) : b.t.nome, riporta, nd.finto ? '' : dueStati(nd.stato), nd.server ? T.server.livesOn(nd.server) : '', nd.finto ? '' : T.hover.botChat(nd.nome, nd.chat)] })
+        nodi.push({ bot: nd.id || '', x: nd.x, y, w: l.w, h: l.h, ...(nd.finto ? { forma: 'snodo' } : {}), k: nd.stato[0], ico: nd.ico, foto: nd.foto, sua: nd.sua, emoji: nd.emoji, ctx: nd.ctx || null, server: nd.server || '', soloSegno: Boolean(Z), id, nome: nd.nome, righe: [breve], classe: nd.finto ? 'snodo-team' : l.riga.senza ? 'previsto' : '', azione: chat, figli: figliDi(nd), ora: f.ora, dice: [nd.finto ? G.treeTeam(nd.nome, nd.stato[1]) : T.hover.botKind(nd.nome, false), nd.finto ? '' : b.t.sciolti ? G.treeLoose : nd.livello ? G.treeLevel(nd.livello, b.t.nome) : b.t.nome, riporta, nd.finto ? '' : dueStati(nd.stato), nd.server ? T.server.livesOn(nd.server) : '', nd.finto ? '' : T.hover.botChat(nd.nome, nd.chat)] })
       }
     }
   }
@@ -2425,8 +2428,7 @@ function tabellaBot(b, ora, n, q, vista) {
   const inCorso = b.item.find((i) => i.stato === 'in_progress')
   const attivo = consegna ? T.bot.followingWorker(e(consegna.titolo), consegna.inizio ? durata((ora - consegna.inizio) / 1000) : '') : inCorso ? T.bot.inProgressTitle(e(titoloPulito(q, b, inCorso))) : ''
   const richiesta = chat && chat.ultimaRichiesta ? `${T.bot.lastRequest(chat.ultimaAttivita ? fa(chat.ultimaAttivita, ora) : '')} ${e(chat.ultimaRichiesta)}` : ''
-  const suaChat = chatAlLavoro(b)
-  const adesso = [suaChat ? `<span class="c-lavoro vivo">${T.bot.answering(suaChat.da ? durata((ora - suaChat.da) / 1000) : '')}</span>` : '', attivo, richiesta].filter(Boolean).map((t) => `<span class="pezzo">${t}</span>`).join('') || `<span class="muto">${T.bot.listeningNoRequest}</span>`
+  const adesso = [b.sessione && b.sessione.stato === 'al lavoro' ? `<span class="c-lavoro vivo">${T.bot.answering(b.sessione.da ? durata((ora - b.sessione.da) / 1000) : '')}</span>` : '', attivo, richiesta].filter(Boolean).map((t) => `<span class="pezzo">${t}</span>`).join('') || `<span class="muto">${T.bot.listeningNoRequest}</span>`
 
   // Item aperti: i numeri; i titoli solo per chi non è l'orchestratore (i suoi sono la coda, nella stessa scheda).
   const conta = (s) => b.item.filter((i) => i.stato === s).length
