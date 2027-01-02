@@ -415,6 +415,8 @@ const TESTI = {
     twinSent: 'sent',
     twinSending: 'sending…',
     twinFailed: (motivo) => `not sent: ${motivo}`,
+    // It may have arrived: the reason says where to look.
+    twinUnsure: (motivo) => `not confirmed: ${motivo}`,
     // Where a choice goes, said before the click.
     goesToItem: (bot) => `A choice goes to ${bot}, in this item’s chat.`,
     goesToHome: (bot) => `A choice goes to ${bot}, in its Home chat.`,

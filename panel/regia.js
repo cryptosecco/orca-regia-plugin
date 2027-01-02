@@ -724,7 +724,8 @@ async function mandaScelta(voce, q, o, chiave) {
     // `titolo: true`: questa pagina disegna, accanto ai tasti, il titolo com'è nel messaggio. Una pagina di prima non lo dice, e il worker non manda.
     esito = await api.plugin.request('regia.scelta', { item: voce.uid, evento: voce.domanda.evento, q, o, impronta: voce.domanda.impronta || '', titolo: true }, { timeoutMs: ATTESA_SCELTA_MS })
   } catch (errore) {
-    esito = { stato: 'errore', motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
+    // Il worker non ha risposto: la scelta può essere partita lo stesso.
+    esito = { stato: 'errore', forse: true, motivo: errore?.code === 'timeout' ? T.pannello.workerSlow : T.pannello.workerNoAnswer(errore?.code || errore?.message || T.pannello.errorWord) }
   }
   if (esito?.stato === 'spento') {
     const { [chiave]: _, ...resto } = scelte.esiti
@@ -732,7 +733,7 @@ async function mandaScelta(voce, q, o, chiave) {
     return true
   }
   const stato = ['inviata', 'cambiata', 'errore'].includes(esito?.stato) ? esito.stato : 'errore'
-  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined } }
+  scelte.esiti = { ...scelte.esiti, [chiave]: { o: stato === 'inviata' && Number.isInteger(esito.o) ? esito.o : o, stato, quando: esito?.quando, motivo: typeof esito?.motivo === 'string' ? esito.motivo : undefined, forse: esito?.forse === true } }
   disegna()
   // Una domanda cambiata: si rilegge subito la coda, così la carta mostra quella nuova.
   if (stato === 'cambiata') void carica('regia.aggiorna')

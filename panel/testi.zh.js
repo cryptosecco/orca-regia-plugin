@@ -490,6 +490,7 @@ export const ZH = {
     twinSent: '已发送',
     twinSending: '发送中…',
     twinFailed: (motivo) => `未发送：${motivo}`,
+    twinUnsure: (motivo) => `未确认：${motivo}`,
     goesToItem: (bot) => `你的选择会发送给 ${bot}，在这个事项的聊天里。`,
     goesToHome: (bot) => `你的选择会发送给 ${bot}，在它的 Home 聊天里。`,
     goesNowhere: (chi) => `这里不会发送任何内容：选择会复制你的回答并打开 ${chi} 的聊天。`,

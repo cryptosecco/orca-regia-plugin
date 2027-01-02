@@ -1271,10 +1271,11 @@ export function avvia(orca: OrcaWorkerApi, dip: Dipendenze = dipendenzeVere()): 
     const motivo = await mandaScelta(dip, eseguibile, { bot: destino.id, numero: voce.numero, nellItem, server: delBot, ...m }, (r) => (rifiuto = r))
     // Una scelta che Orca non ha preso lascia una riga nel registro: a chi, per quale item, e che cosa ha risposto Orca.
     if (motivo) orca.log(`choice not sent: ${destino.nome} (${destino.id}), item ${voce.numero}, question ${qi + 1}, option ${oi + 1}: ${rifiuto ? rigaRifiuto(rifiuto) : motivo}`)
+    // `forse` va anche al pannello: se la scelta può essere arrivata lo dice questo, non le parole del motivo, che cambiano con la lingua.
     const forse = Boolean(motivo?.endsWith(FORSE))
     if (presa?.libera) await (!motivo ? presa.partita() : forse ? presa.forse() : presa.lascia()).catch((e) => orca.log('scelte: ' + messaggio(e)))
     // Col registro condiviso una scelta che forse è partita non si rimanda: lo si dice subito, senza invitare a riprovare.
-    if (motivo) return { stato: 'errore', motivo: presa && forse ? motivo.replace(FORSE, FORSE_E_BASTA) : motivo }
+    if (motivo) return { stato: 'errore', motivo: presa && forse ? motivo.replace(FORSE, FORSE_E_BASTA) : motivo, ...(forse ? { forse: true as const } : {}) }
     const fatta: SceltaInviata = { o: oi, quando, ...(delItem ? { server: delItem } : {}) }
     await caricaInviate()
     if (inviate) {

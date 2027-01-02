@@ -100,7 +100,7 @@ export type RichiestaScelta = { item: string; evento: string; q: number; o: numb
  * Com'è andata: `inviata` (anche quando era già partita prima: allora `gia`), `cambiata` (la domanda non è
  * più quella, o l'item non aspetta più una risposta: niente è partito), `spento` (nel menu «Send choices
  * to» non c'è un bot: niente parte, il pannello copia e apre la chat), `errore` (niente è partito, o
- * non si sa: `motivo` lo dice).
+ * non si sa: `motivo` lo dice, e `forse` vuol dire che può essere arrivata lo stesso).
  */
 /** Il bot scelto nel menu «Send choices to», com'è salvato nello storage del plugin: il suo id, e il nome per dirlo se sparisce. */
 export type BotScelte = { id: string; nome: string }
@@ -109,7 +109,7 @@ export type EsitoScelta =
   | { stato: 'inviata'; o: number; quando: number; gia?: boolean }
   | { stato: 'cambiata'; motivo: string }
   | { stato: 'spento' }
-  | { stato: 'errore'; motivo: string }
+  | { stato: 'errore'; motivo: string; forse?: true }
 
 export type OffertaBot = {
   /** Il nome del bot proposto, solo da `--name` o dal grassetto vicino a «propos…»; vuoto altrimenti. */

@@ -1778,13 +1778,14 @@ function esitoScelta(esito, opzione, bot, chi) {
   if (esito.stato === 'inviata') return `<p class="dopo-scelta c-finito" role="status">${T.coda.sent(e(bot || chi || T.coda.theBot), esito.quando ? oraDi(esito.quando) : '', scelta)}</p>`
   if (esito.stato === 'cambiata') return `<p class="dopo-scelta c-aspetta" role="status">${e(esito.motivo || T.coda.changed)}</p>`
   // «Forse è partita» (il comando è stato fermato a metà, o l'attesa è scaduta): niente «riprova», prima si guarda la chat.
+  // Lo dice `forse`, non le parole del motivo: quelle del pannello sono nella lingua scelta.
   const motivo = esito.motivo || T.coda.unknownError
-  return `<p class="dopo-scelta c-errore" role="alert">${/may have reached/i.test(motivo) ? T.coda.notConfirmed(e(motivo)) : T.coda.notSent(e(motivo), e(chi))}</p>`
+  return `<p class="dopo-scelta c-errore" role="alert">${esito.forse ? T.coda.notConfirmed(e(motivo)) : T.coda.notSent(e(motivo), e(chi))}</p>`
 }
 
 /** L'esito della stessa scelta su un altro item con la stessa domanda: una riga corta, col numero dell'item. */
 function esitoGemella(g, esito) {
-  const [k, detto] = esito.stato === 'inviata' ? ['finito', T.fila.twinSent] : esito.stato === 'invio' ? ['lavoro', T.fila.twinSending] : esito.stato === 'aperta' ? ['aspetta', ''] : ['errore', T.fila.twinFailed(e(esito.motivo || T.coda.unknownError))]
+  const [k, detto] = esito.stato === 'inviata' ? ['finito', T.fila.twinSent] : esito.stato === 'invio' ? ['lavoro', T.fila.twinSending] : esito.stato === 'aperta' ? ['aspetta', ''] : ['errore', (esito.forse ? T.fila.twinUnsure : T.fila.twinFailed)(e(esito.motivo || T.coda.unknownError))]
   return detto ? `<p class="dopo-scelta c-${k}" role="${k === 'errore' ? 'alert' : 'status'}">${T.fila.twinOutcome(e(g.numero), detto)}</p>` : ''
 }
 

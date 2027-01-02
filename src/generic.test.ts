@@ -2618,6 +2618,46 @@ test('choices to a bot that does not own the item: its Home chat, with the owner
   assert.ok(f.invii[0].ingresso.split('\n').includes('Item of: Sage'))
 })
 
+test('a choice that may have arrived says so with a flag, and the panel says it in every language (#48)', async () => {
+  const V = await import('../panel/viste.js')
+  const { TABELLE, T, impostaLingua, lingua } = await import('../panel/testi.js')
+  const f = finte()
+  const { worker } = await monta(f, {}, scelto(BOTS.atlas))
+  const q = await worker.request('regia.aggiorna')
+  const voce = q.coda.voci.find((v: any) => v.uid === DODICI.item)
+  const html = (es: any) => V.domanda(voce, 'fila', { [V.chiaveScelta(voce.uid, 'ev-12', 0)]: { o: 1, ...es } }, 'Atlas', { azione: '' }, [])
+  // The command was stopped half way: it may have arrived. The worker's reason is in English, in any language of the panel.
+  f.dip.lanciaCon = async () => { throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }) }
+  const ferma = await worker.request('regia.scelta', DODICI)
+  assert.equal(ferma.stato, 'errore')
+  assert.equal(ferma.forse, true)
+  // Orca refused it: nothing left.
+  f.dip.lanciaCon = async () => JSON.stringify({ ok: false, error: { message: 'No such bot' } })
+  const rifiutata = await worker.request('regia.scelta', DODICI)
+  assert.deepEqual([rifiutata.stato, 'forse' in rifiutata], ['errore', false])
+  const di = (t: (x: string, chi: string) => string, motivo: string) => t(V.e(motivo), 'Atlas')
+  const prima = lingua()
+  try {
+    for (const l of Object.keys(TABELLE)) {
+      impostaLingua(l)
+      // The worker's reasons, and the panel's own when the worker does not answer, which are in the language of the panel.
+      for (const motivo of [ferma.motivo, T.pannello.workerSlow, T.pannello.workerNoAnswer('closed')]) {
+        const forse = html({ stato: 'errore', motivo, forse: true })
+        assert.ok(forse.includes(di(T.coda.notConfirmed, motivo)) && !forse.includes(di(T.coda.notSent, motivo)), `${l}: ${motivo}`)
+      }
+      const no = html({ stato: 'errore', motivo: rifiutata.motivo })
+      assert.ok(no.includes(di(T.coda.notSent, rifiutata.motivo)) && !no.includes(di(T.coda.notConfirmed, rifiutata.motivo)), l)
+      assert.notEqual(T.fila.twinUnsure('x'), T.fila.twinFailed('x'))
+    }
+  } finally {
+    impostaLingua(prima)
+  }
+  // The glue: no answer from the worker is a «maybe», and the flag of an answer reaches the page.
+  const colla = readFileSync(new URL('../panel/regia.js', import.meta.url), 'utf8')
+  assert.match(colla, /esito = \{ stato: 'errore', forse: true, motivo: errore\?\.code === 'timeout'/)
+  assert.match(colla, /forse: esito\?\.forse === true/)
+})
+
 /** Puts an item of the demo in a chat of a group of bots, as `bot item show` and `bot item list` give it. */
 const inUnGruppo = (f: Finte, bot: { id: string }, numero: number) => {
   const i = ((f.cli[`bot item list --bot ${bot.id}`] as any)?.items ?? []).find((x: any) => x.number === numero)
