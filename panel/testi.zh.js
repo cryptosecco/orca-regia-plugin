@@ -52,7 +52,9 @@ export const ZH = {
     room: due('个房间'),
     subAgentWorking: due('个子智能体工作中'),
     automationOff: due('个自动化已关闭'),
-    providerAgent: (nome) => due(`个 ${nome} 智能体`)
+    providerAgent: (nome) => due(`个 ${nome} 智能体`),
+    // How many are in a state («3 waiting on you»): `n` may be a number or the HTML of one.
+    inState: (n, what) => `${n} ${what}`
   },
 
   tempo: {
@@ -1095,7 +1097,7 @@ export const ZH = {
   },
   lingua: {
     head: 'language · 语言',
-    names: { en: 'English（英文）', 'zh-CN': '简体中文' },
+    names: { en: 'English（英文）', 'zh-CN': '简体中文', ko: '한국어（韩语）' },
     failed: (reason) => `语言没有保存：${reason}`
   },
   daWorker: {

@@ -1,8 +1,8 @@
 // La lingua del pannello: la prima sezione del riquadro «preferences», e dove resta la scelta. Le parole stanno in
-// testi.js (inglese, la lingua di base) e testi.zh.js (cinese semplificato); qui si decide quale delle due mostrare.
+// testi.js (inglese, la lingua di base), testi.zh.js (cinese semplificato) e testi.ko.js (coreano); qui si decide quale mostrare.
 //
-// Da dove si parte: dall'ultima scelta, se qualcuno ha scelto; se no dalla lingua del sistema, cinese se è cinese e
-// inglese in ogni altro caso (`linguaDiSistema`).
+// Da dove si parte: dall'ultima scelta, se qualcuno ha scelto; se no dalla lingua del sistema, cinese se è cinese,
+// coreano se è coreano e inglese in ogni altro caso (`linguaDiSistema`).
 //
 // Dove resta la scelta: la tiene il worker (`regia.lingua`), nello storage del plugin, come `{ lingua, quando }`.
 // Così vale dopo un riavvio, e per ogni pannello aperto: il worker la rimette in ogni quadro (`q.linguaScelta`), e un

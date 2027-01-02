@@ -25,7 +25,7 @@ The header stays silent while everything arrives: a line appears only when a sou
 
 If you run third-party code in an audit sandbox that writes status files (see "The audit sandbox" below), the panel shows it: "2 in sandbox" and "3 blocked" in the scoreboard, a lock on whoever is running something, a fenced **Sandbox** room in the Office that they walk into while the run goes, a red flash at every blocked attempt, and on a click the run itself, live, then its log. Without such a sandbox none of this appears.
 
-The panel updates by itself every few seconds, follows Orca's light or dark theme, and stops its animations when your system asks to reduce motion. Its colours are Orca's own, and three more templates are there to pick in the **preferences** (the gear at the top right), with the language of the panel, English or Simplified Chinese (see "Preferences" and "Colors" below).
+The panel updates by itself every few seconds, follows Orca's light or dark theme, and stops its animations when your system asks to reduce motion. Its colours are Orca's own, and three more templates are there to pick in the **preferences** (the gear at the top right), with the language of the panel, English, Simplified Chinese or Korean (see "Preferences" and "Colors" below).
 
 | | |
 |---|---|
@@ -40,7 +40,7 @@ orca plugin install cryptosecco/orca-regia-plugin --json
 
 Orca answers with what the plugin would be granted and a command to approve it. Read that list (it is the one below), then run the command it prints. To try it from a folder while you change it: `orca plugin dev load <folder> --json`.
 
-Needs Orca 1.4.259 or newer. In English and Simplified Chinese.
+Needs Orca 1.4.259 or newer. In English, Simplified Chinese and Korean.
 
 ## The first time
 
@@ -72,7 +72,7 @@ With a server picked, the plugin runs the same read commands against it (`--envi
 
 The gear at the top right opens the preferences, one section per topic: the language of the panel, platform and model, colors, and, where they apply, Orca's groups, the board and the setup list. Every option is a slide switch, green when it is on. Where only one can be on (the language, the short or long label, the colors), turning one on turns the others off. A change shows at once; if it cannot be saved, the switch goes back and the panel says why. Esc closes the box.
 
-The title of the language section is written in both languages, "language · 语言", so you can find it from either.
+The title of the language section has the English word next to the Chinese or the Korean one ("language · 语言", "언어 (language)"), so you can find it from any of them.
 
 ## Platform and model
 

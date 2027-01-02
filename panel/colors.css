@@ -44,7 +44,7 @@
   --p0: #ff6568; --p1: #fb923c; --p2: #eab308;
   --guasto-f: color-mix(in srgb, var(--rosso) 12%, transparent); --avviso-f: color-mix(in srgb, var(--ambra) 10%, transparent);
   --alone1: transparent; --alone2: transparent;
-  --mono: var(--orca-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
+  --mono: var(--orca-font-mono, ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas), "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR";
   --ombra: #000000b3; --scansione: transparent; --tinta: transparent; --inverti: none;
   --sem1: #ff6568; --sem2: #eab308; --sem3: #86efac;
   /* Gli interruttori: il verde è fisso, così resta verde con qualunque accento di un tema di Orca; il grigio segue il testo. */
@@ -92,7 +92,7 @@
   --blu: #6ea8ff; --ambra: #ff9f1a; --verde: #2bff88; --rosso: #ff5c5c;
   --p0: #ff5c5c; --p1: #ff9f1a; --p2: #f5f06a;
   --guasto-f: #3a0a0a66; --avviso-f: #3a250566; --alone1: #0f3a1c55; --alone2: transparent;
-  --mono: "Cascadia Mono", "Cascadia Code", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
+  --mono: "Cascadia Mono", "Cascadia Code", ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR";
   --ombra: #000000cc; --scansione: #0000005c; --tinta: #2bff88; --inverti: none;
   --sem1: #ff5c5c; --sem2: #ff9f1a; --sem3: #2bff88;
   --acceso: #2bff88; --acceso-i: #030805; --leva: #9a9a9a; --leva-f: #262626;
