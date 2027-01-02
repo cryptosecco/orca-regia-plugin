@@ -40,7 +40,35 @@ orca plugin install cryptosecco/orca-regia-plugin --json
 
 Orca answers with what the plugin would be granted and a command to approve it. Read that list (it is the one below), then run the command it prints. To try it from a folder while you change it: `orca plugin dev load <folder> --json`.
 
-Needs Orca 1.4.259 or newer. In English and Simplified Chinese.
+Needs Orca 1.4.330 or newer. In English and Simplified Chinese.
+
+## Open Regia as a full page
+
+Select **Regia** in Orca's app navigation to use the main content area instead of
+the right sidebar. Both views use the same worker, settings, and plugin storage.
+The sidebar remains available, and the status bar command still opens it.
+
+To open the full page from the CLI, run:
+
+```sh
+orca plugin open cryptosecco.regia --panel regia-page --json
+```
+
+To keep Regia and your workspace in separate windows:
+
+1. From a terminal in your workspace, open the workspace in another window:
+
+   ```sh
+   orca open --new-window --worktree active --json
+   ```
+
+2. Open the Regia page with the `plugin open` command above.
+3. Confirm that Regia fills the main Orca window and your workspace appears in
+   the separate window.
+
+This uses two Orca windows, not a standalone Regia window. On Orca 1.4.330,
+`plugin open` opens the page in the main window, not the workspace window.
+The page closes when you navigate away; select **Regia** to reopen it.
 
 ## The first time
 
