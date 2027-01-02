@@ -3534,6 +3534,45 @@ test('the card lists the sub-agents under their count, a few at most, in English
   assert.notEqual((ZH as any).stat.subMore(3), T.stat.subMore(3))
 })
 
+test('the word after a number takes the form its language asks for: two in English and Chinese, three in Russian', async () => {
+  const { forma, plurale } = await import('../panel/plurali.js')
+  const V = await import('../panel/viste.js')
+  const { TABELLE } = await import('../panel/testi.js')
+  const N = [0, 1, 2, 4, 5, 11, 12, 14, 20, 21, 22, 25, 101, 111, 112, 121]
+  // Two forms: one, and everything else, as it has always been.
+  assert.deepEqual(N.map((n) => forma(n, 'one', 'many')), N.map((n) => (n === 1 ? 'one' : 'many')))
+  assert.equal(plurale(1, ...TABELLE.en.n.agent), '1 agent')
+  assert.equal(plurale(21, ...TABELLE.en.n.agent), '21 agents')
+  assert.equal(V.plurale, plurale)
+  // Three: the last two digits decide.
+  assert.deepEqual(N.map((n) => forma(n, 'one', 'few', 'many')), ['many', 'one', 'few', 'few', 'many', 'many', 'many', 'many', 'many', 'one', 'few', 'many', 'one', 'many', 'many', 'one'])
+  // A word that does not change can be given alone.
+  assert.equal(plurale(3, 'done'), '3 done')
+  // The words that say a state after a number are the state's own, so a count and a label never disagree.
+  for (const [l, t] of Object.entries(TABELLE) as [string, any][]) {
+    assert.equal(t.n.working[0], t.stato.working, l)
+    assert.equal(t.n.waitingOnYou[0], t.stato.waitingOnYou, l)
+    assert.equal(t.n.forYou.length, t.n.waitingOnYou.length, l)
+  }
+})
+
+test('the results of «Apply to bots» follow the language picked while the panel is open', async () => {
+  const G = await import('../panel/gerarchia.js')
+  const { T, TABELLE, impostaLingua, lingua } = await import('../panel/testi.js')
+  const q = quadro() as any
+  const conLivelli = { ...q, gerarchia: G.presetTreLivelli(q) }
+  const prima = lingua()
+  try {
+    for (const l of Object.keys(TABELLE)) {
+      impostaLingua(l)
+      const html = G.gerarchia(conLivelli, NOW, { ger: { esiti: [{ nome: 'Sage', stato: 'saltato' }, { nome: 'Atlas', stato: 'inviata' }] } })
+      for (const t of [T.gerarchia.skipped, T.gerarchia.sent]) assert.ok(html.includes(`<span class="vivo">${t}</span>`), `${l}: ${t}`)
+    }
+  } finally {
+    impostaLingua(prima)
+  }
+})
+
 // ---------- the number of the status bar is the number of the Queue (0.12.5, from pull request 42 by Arkadiy Goykhberg) ----------
 
 /** Adds open items to a bot of the demo, waiting on the person unless `altro` says otherwise. */

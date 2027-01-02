@@ -5,7 +5,8 @@
 // `T` is one object for the whole panel and `impostaLingua` refills it in place, so a module that keeps `T` or one of
 // its sections (`const G = T.gerarchia`) reads the new language at its next use, with no reload. A module must not
 // keep a single string of it in a constant, though: a string does not change by itself.
-// Plural pairs are `[one, many]`, used as `plurale(n, ...T.n.agent)`.
+// Words that follow a number are lists, `[one, many]` in English, used as `plurale(n, ...T.n.agent)`. A language with
+// more forms writes more of them (Russian: `[one, few, many]`): plurali.js picks the one that goes with the number.
 import { EDIZIONE } from './edizione.js'
 import { ZH } from './testi.zh.js'
 
@@ -22,7 +23,7 @@ const TESTI = {
   who: 'Who hands work to whom',
   howToRead: 'how to read this',
 
-  // Nouns with a singular and a plural form.
+  // Words that follow a number, with a singular and a plural form.
   n: {
     agent: ['agent', 'agents'],
     agentIs: ['agent is', 'agents are'],
@@ -42,7 +43,14 @@ const TESTI = {
     room: ['room', 'rooms'],
     subAgentWorking: ['sub-agent working', 'sub-agents working'],
     automationOff: ['automation off', 'automations off'],
-    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`]
+    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`],
+    // States after a number: «3 working». The first form is the word of `stato`. `forYou` is the short «waiting on you»,
+    // where there is no room for it: same order, so that the same number takes the same form.
+    working: ['working', 'working'],
+    waitingOnYou: ['waiting on you', 'waiting on you'],
+    forYou: ['for you', 'for you'],
+    itemOpen: ['open', 'open'],
+    prOpen: ['open', 'open']
   },
 
   // Time.
@@ -62,7 +70,6 @@ const TESTI = {
   stato: {
     working: 'working',
     waitingOnYou: 'waiting on you',
-    forYou: 'for you',
     // Two states at once: who has something waiting on you and is working meanwhile.
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
     subAgentsBusy: 'sub-agents busy',
@@ -79,8 +86,7 @@ const TESTI = {
     workersBusy: 'workers busy',
     comingSoon: 'coming soon',
     failed: 'failed',
-    failing: 'failing',
-    open: 'open'
+    failing: 'failing'
   },
 
   // Header: silent while everything arrives; a line shows only when a source is down.
@@ -122,8 +128,8 @@ const TESTI = {
     clearFilter: ' (click to clear the filter)',
     ofWorking: (n, di) => `${n} of ${di} working now`,
     working: 'working',
-    waiting: 'waiting',
-    errors: 'errors',
+    waiting: ['waiting', 'waiting'],
+    errors: ['errors', 'errors'],
     areWaiting: (x) => `${x} waiting on you`,
     inError: (x) => `${x} in error`,
     other: 'other',
@@ -152,6 +158,8 @@ const TESTI = {
     context: 'context',
     cache: 'cache',
     subAgents: 'sub-agents',
+    // The short name of the line, on a narrow card.
+    sub: 'sub',
     // One sub-agent at work whose kind the state file does not say, and how many more are at work than the lines shown.
     subAgent: 'sub-agent',
     subMore: (n) => `+${n} more`,

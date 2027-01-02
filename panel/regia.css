@@ -826,8 +826,7 @@ button.fp:hover, button.fp[aria-expanded="true"] { outline: 1px solid var(--ment
 .carta.ferma .stat .r:not(.ctx)::before { content: "·"; color: var(--spento); width: var(--sep); text-align: center; flex: none; }
 .carta.ferma .stat .ctx, .carta.ferma .stat .mancanti { padding-left: var(--sep); }
 .carta.ferma .stat .v { color: var(--tenue); }
-.carta.ferma .stat .cache .v::before { content: "cache "; }
-.carta.ferma .stat .sub .v::before { content: "↳ sub "; }
+.carta.ferma .stat .v[data-corto]::before { content: attr(data-corto) " "; }
 .carta.ferma .stat .ctx { order: 9; flex: 1 0 100%; gap: 8px; margin-top: 2px; }
 .carta.ferma .stat .mancanti { display: block; order: 8; }
 .vuote { display: flex; flex-wrap: wrap; gap: 4px 8px; }

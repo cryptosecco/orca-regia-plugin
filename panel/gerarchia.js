@@ -5,7 +5,8 @@
 // Qui c'è solo HTML e conti: dal quadro (e da quello che si sta facendo nel pannello) alla pagina, e da una modifica
 // al valore da salvare. A salvare e a mandare ci pensa il worker, su richiesta di regia.js; niente parte da qui.
 import { T } from './testi.js'
-import { chiaveIcona, comeSiLegge, e, nellaZona, nomeBreve, nomeConServer, nomeZona, oraDi, plurale, postiDi, riquadroZona, ritratto, segnoTeam, segnoZona, suaDi, zonaDi, zoneDi } from './viste.js'
+import { chiaveIcona, comeSiLegge, e, nellaZona, nomeBreve, nomeConServer, nomeZona, oraDi, postiDi, riquadroZona, ritratto, segnoTeam, segnoZona, suaDi, zonaDi, zoneDi } from './viste.js'
+import { plurale } from './plurali.js'
 
 /** La zona in cui vive un bot. */
 const nellaZonaDi = (b) => (z) => z.id === zonaDi(b)
@@ -272,7 +273,8 @@ function sezioneLivelli(q) {
     ${catene(q) ? `<ul class="catene">${catene(q)}</ul>` : ''}`
 }
 
-const STATO_ESITO = { inviata: ['finito', G.sent], gia: ['fermo', G.alreadySent], saltato: ['fermo', G.skipped], errore: ['errore', G.notSent] }
+// Una funzione: le parole si leggono quando servono, così seguono la lingua scelta (testi.js).
+const statiEsito = () => ({ inviata: ['finito', G.sent], gia: ['fermo', G.alreadySent], saltato: ['fermo', G.skipped], errore: ['errore', G.notSent] })
 
 function sezioneApplica(q, ger) {
   if (!q.gerarchia) return ''
@@ -282,6 +284,7 @@ function sezioneApplica(q, ger) {
   const quanti = dentro.length ? (fatte === dentro.length ? G.allSent(dentro.length) : fatte ? G.someSent(fatte, dentro.length) : G.noneSent(dentro.length)) : G.nobodyInside
   let sotto = ''
   if (ger.esiti) {
+    const STATO_ESITO = statiEsito()
     sotto = `<div class="esiti box c-quieto"><span class="tag">${G.resultTag}</span><ul class="righe">${ger.esiti.map((x) => {
       const [k, t] = STATO_ESITO[x.stato] || STATO_ESITO.errore
       return `<li class="c-${k}"><span class="m" aria-hidden="true">${x.stato === 'inviata' ? '✓' : x.stato === 'errore' ? '✗' : '·'}</span><span><b>${e(x.nome)}</b> <span class="vivo">${t}${x.quando ? ` ${G.at(oraDi(x.quando))}` : ''}</span>${x.motivo ? ` <span class="muto">${e(x.motivo)}</span>` : ''}</span></li>`

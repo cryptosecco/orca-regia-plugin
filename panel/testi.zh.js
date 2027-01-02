@@ -52,7 +52,12 @@ export const ZH = {
     room: due('个房间'),
     subAgentWorking: due('个子智能体工作中'),
     automationOff: due('个自动化已关闭'),
-    providerAgent: (nome) => due(`个 ${nome} 智能体`)
+    providerAgent: (nome) => due(`个 ${nome} 智能体`),
+    working: due('工作中'),
+    waitingOnYou: due('等你处理'),
+    forYou: due('待你'),
+    itemOpen: due('未完成'),
+    prOpen: due('未完成')
   },
 
   tempo: {
@@ -69,7 +74,6 @@ export const ZH = {
   stato: {
     working: '工作中',
     waitingOnYou: '等你处理',
-    forYou: '待你',
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
     subAgentsBusy: '子智能体忙碌',
     done: '已完成',
@@ -85,8 +89,7 @@ export const ZH = {
     workersBusy: 'Worker 忙碌',
     comingSoon: '即将加入',
     failed: '失败',
-    failing: '未通过',
-    open: '未完成'
+    failing: '未通过'
   },
 
   fonti: {
@@ -123,8 +126,8 @@ export const ZH = {
     clearFilter: '（点击清除筛选）',
     ofWorking: (n, di) => `${di}中 ${n} 个正在工作`,
     working: '工作中',
-    waiting: '等待中',
-    errors: '出错',
+    waiting: due('等待中'),
+    errors: due('出错'),
     areWaiting: (x) => `${x}在等你`,
     inError: (x) => `${x}出错`,
     other: '其他',
@@ -152,6 +155,7 @@ export const ZH = {
     context: '上下文',
     cache: '缓存',
     subAgents: '子智能体',
+    sub: '子智能体',
     subAgent: '子智能体',
     subMore: (n) => `另有 ${n} 个`,
     agent: '智能体',
