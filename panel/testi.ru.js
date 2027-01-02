@@ -14,8 +14,9 @@
 //   state file       файл состояния  paired server    подключённый сервер      sandbox  песочница
 //   run (sandbox)    запуск          attempt          попытка         log      журнал
 //   tab              вкладка         terminal         терминал        chat     чат      card   карточка
+//   Home chat        главный чат     Needs you        Ждёт вас (the words of Orca in Russian)
 //   waiting on you   ждёт вас        working          работает        idle     свободен done   готово
-// Left in Latin: Orca, Regia, CLI, PR, MR, worktree, Home (the name of a bot's main chat), Claude Code and the other
+// Left in Latin: Orca, Regia, CLI, PR, MR, worktree, Claude Code and the other
 // product and model names, and the names of Orca's own settings, menus and states where the text quotes them.
 //
 // The reader is «вы», in lower case. A bot, an agent and a worker are masculine, an item is feminine.
@@ -434,12 +435,12 @@ export const RU = {
     twinFailed: (motivo) => `не отправлено: ${motivo}`,
     twinUnsure: (motivo) => `не подтверждено: ${motivo}`,
     goesToItem: (bot) => `Выбор уйдёт ${alBot(bot)}, в чат этой задачи.`,
-    goesToHome: (bot) => `Выбор уйдёт ${alBot(bot)}, в его чат Home.`,
+    goesToHome: (bot) => `Выбор уйдёт ${alBot(bot)}, в его главный чат.`,
     goesNowhere: (chi) => `Отсюда ничего не отправляется: при выборе ответ копируется и открывается чат ${delBot(chi)}.`,
     rowOpen: (n, titolo) => `${n}. ${titolo}`,
     sendingShort: 'Отправка…',
     sentGroup: (n) => `Отправлено, ждём бота · ${n}`,
-    sentHint: 'В Orca эти задачи остаются в Needs you, пока бот не запишет ваш выбор.',
+    sentHint: 'В Orca эти задачи остаются в статусе «Ждёт вас», пока бот не запишет ваш выбор.',
     sentLine: (scelta, bot, ora) => `✓ «${scelta}» отправлено ${alBot(bot)} в ${ora}`,
     sentShort: (bot, ora) => `отправлено ${alBot(bot)} в ${ora}`,
     sentStale: (d, bot) => `отправлено ${d} назад, ${bot} ещё не принял`,
@@ -458,7 +459,7 @@ export const RU = {
     noPriority: (n) => `${n} ${forma(n, 'задача', 'задачи', 'задач')} без приоритета.`,
     askBots: 'Попросить ботов расставить…',
     askTitle: 'Сообщение ботам',
-    askIntro: 'Пока ничего не отправлено. Каждый бот ниже получит это сообщение один раз, в чат Home; в нём просьба изменить только названия.',
+    askIntro: 'Пока ничего не отправлено. Каждый бот ниже получит это сообщение один раз, в главный чат; в нём просьба изменить только названия.',
     askTo: 'Кому',
     askAlready: (ora) => `уже отправлено ${ora}`,
     askSkipped: (motivo) => `пропущен: ${motivo}`,
@@ -821,7 +822,7 @@ export const RU = {
       notYet: 'в файле нет контекста',
       unknown: 'в файле нет контекста',
       noSession: 'нет открытой сессии',
-      noHome: 'нет данных для чата Home'
+      noHome: 'нет данных о главном чате'
     },
     stoppedSince: (hm) => `Файл состояния остановился: не обновлялось с ${hm}`,
     clickChat: CLICK + 'чат',
@@ -895,7 +896,7 @@ export const RU = {
     noneSent: (n) => `ещё не отправлено (${n} ${forma(n, 'бот', 'бота', 'ботов')})`,
     nobodyInside: 'ни у одного бота пока нет уровня',
     previewTag: 'предпросмотр · пока не отправлено',
-    previewLead: (n) => `Будет отправлено ${n}, по одному каждому боту, в чат Home. Прочтите и подтвердите.`,
+    previewLead: (n) => `Будет отправлено ${n}, по одному каждому боту, в главный чат. Прочтите и подтвердите.`,
     previewNothing: 'Отправлять нечего: у всех ботов уже есть это правило или они недоступны.',
     willSend: 'будет отправлено',
     alreadyAt: (ora) => `уже отправлено в ${ora}, повторно не отправляется`,
