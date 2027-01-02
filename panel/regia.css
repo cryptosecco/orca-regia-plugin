@@ -11,7 +11,7 @@
   --p0: #ec4f5c; --p1: #f79a3c; --p2: #eeea72;
   /* I caratteri a passo fisso non hanno gli ideogrammi: per il cinese (e per i nomi di bot scritti così) seguono
      i caratteri di sistema di macOS, Windows e Linux, prima del ripiego generico. Ogni template che ridefinisce --mono (colors.css) li ripete. */
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", monospace, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR";
   /* Le superfici: il fondo dei nodi e dei cartellini, la testata, il passaggio del mouse, la riga in fondo. */
   --sup: #07120f; --velo: #07120fd0; --fumetto: #07120ff7; --testata: #0c1613; --sopra: #0e241d; --riga-piede: #0b1d18;
   --trama: #1a3a30; --guasto-f: #2a0d0b55; --avviso-f: #2a1a0a55; --lume: #fff; --alone1: #12392d66; --alone2: #3b2a1244;
@@ -37,6 +37,8 @@ html.light {
 * { box-sizing: border-box; }
 html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--testo); }
 body { font: 12.5px/1.45 var(--mono); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+/* In coreano si va a capo tra le parole, non in mezzo a una: un nome troppo lungo si spezza lo stesso (overflow-wrap). */
+body:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 h1, h2, h3, p, ul, ol, dl, dd, dt, figure { margin: 0; padding: 0; font-size: inherit; font-weight: inherit; }
 ul, ol { list-style: none; }
 button, input { font: inherit; color: inherit; }

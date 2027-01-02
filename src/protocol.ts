@@ -88,7 +88,7 @@ export type ServerNelQuadro = { via: string; nome: string; letto: boolean; ok: b
  * La lingua del pannello scelta nelle preferenze, e quando: la più recente vale per ogni pannello aperto
  * (in Orca e fuori). Senza: nessuno ha scelto, e ogni pannello parte dalla lingua del sistema.
  */
-export type LinguaScelta = { lingua: 'en' | 'zh-CN'; quando: number }
+export type LinguaScelta = { lingua: 'en' | 'zh-CN' | 'ko'; quando: number }
 
 /** La scelta del menu «Paired servers», com'è nello storage del plugin: `*` (tutti) o un server. Senza: spento. */
 export type ServerScelto = { via: string; nome: string }
@@ -804,7 +804,7 @@ declare module 'orca' {
      * La lingua del pannello. Senza `lingua`: quella scelta finora (null: nessuno ha scelto). Con `lingua`: la salva
      * nello storage del plugin, e dove c'è nel file condiviso con la regia fuori da Orca. Non manda niente a nessun bot.
      */
-    'regia.lingua': { input: { lingua?: 'en' | 'zh-CN' }; output: { linguaScelta: LinguaScelta | null } | { errore: string } }
+    'regia.lingua': { input: { lingua?: 'en' | 'zh-CN' | 'ko' }; output: { linguaScelta: LinguaScelta | null } | { errore: string } }
     /**
      * Il segno P di una riga della fila unica: `p` è la priorità scelta nel pannello, `null` torna a quella del bot.
      * Resta nello storage del plugin finché l'item è aperto. Non tocca Orca e non manda niente a nessun bot.

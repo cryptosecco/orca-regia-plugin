@@ -104,8 +104,11 @@ const vive = (fai) => new Proxy({}, { get: (_, k) => fai()[k], has: (_, k) => k 
 const PAROLE = vive(() => ({ 'al lavoro': T.stato.working, 'aspetta te': T.stato.waitingOnYou, finito: T.stato.done, errore: T.stato.error, fermo: T.stato.idle, previsto: T.stato.planned }))
 export const dici = (s) => PAROLE[s] || s
 const stato = (nome, testo) => `<span class="stato ${chiave(nome)}">${segno(chiave(nome))}${e(testo || dici(nome))}</span>`
-const STATO_ITEM = vive(() => ({ needs_you: ['aspetta te', T.stato.waitingOnYou], in_progress: ['al lavoro', T.stato.inProgress], done: ['finito', T.stato.closed], closed: ['finito', T.stato.closed], blocked: ['errore', T.stato.blocked], snoozed: ['fermo', T.stato.snoozed], planned: ['previsto', T.stato.planned] }))
-export const plurale = (n, uno, molti) => `${n} ${n === 1 ? uno : molti}`
+const STATO_ITEM = vive(() => ({ needs_you: ['aspetta te', T.stato.waitingOnYou], in_progress: ['al lavoro', T.stato.inProgress], done: ['finito', T.stato.closed], closed: ['finito', T.stato.closed], blocked: ['errore', T.stato.blocked], snoozed: ['fermo', T.stato.snoozed], waiting: ['fermo', T.stato.waiting], planned: ['previsto', T.stato.planned] }))
+export const plurale = (n, uno, molti) => {
+  const parole = n === 1 ? uno : molti
+  return parole.includes('{n}') ? parole.replace('{n}', n) : `${n} ${parole}`
+}
 
 // ---------- le frasi fisse del worker, nella lingua scelta ----------
 // Il worker scrive in inglese le poche frasi che mette nei dati quando non ha di meglio (una richiesta di permesso
@@ -714,7 +717,7 @@ export function statistiche(a, ora, prima = '') {
       : `<span class="r ctx" title="${T.stat.contextUsed(e(gettoni(a.contesto)), e(finestra))}"><span class="k">${T.stat.context}</span>${barra(pct, tono)}<span class="v${pct >= 60 ? ` ${tono} vivo` : ''}"><b class="num">${pct}%</b> ${T.stat.of(e(finestra))}</span></span>`
   const resta = a.cacheScade === null ? null : (a.cacheScade - ora) / 1000
   const cache = resta === null ? '' : resta > 0 ? `<span class="muto lungo">${T.stat.expiresIn}</span><span class="conto num" data-scade="${a.cacheScade}">${conto(resta)}</span>` : `<span class="fredda">${T.stat.cold}</span><span class="muto lungo">${T.tempo.forDur(durata(-resta))}</span>`
-  const sub = a.subConclusi === null && !a.subAttivi ? '' : `${a.subAttivi ? `<span class="c-lavoro vivo">${a.subAttivi} ${T.stato.working}</span>` : `0 ${T.stato.working}`}${a.subConclusi === null ? '' : ` · ${a.subConclusi} ${T.stato.done}`}`
+  const sub = a.subConclusi === null && !a.subAttivi ? '' : `${a.subAttivi ? `<span class="c-lavoro vivo">${T.n.inState(a.subAttivi, T.stato.working)}</span>` : T.n.inState(0, T.stato.working)}${a.subConclusi === null ? '' : ` · ${T.n.inState(a.subConclusi, T.stato.done)}`}`
   const mancano = [[T.stat.model, a.modello], [T.stat.effort, sforzo], [T.stat.context, pct !== null], [T.stat.cache, cache], [T.stat.subAgents, sub]].filter(([, c]) => !c).map(([n]) => n)
   // File di stato fermo: i valori sono gli ultimi che portava. Restano, spenti, con «not updated since 10:53».
   const vecchia = a.vecchio !== undefined
@@ -743,7 +746,7 @@ function statoBot(b) {
   const aspetta = b.item.filter((i) => i.stato === 'needs_you').length
   if (b.inPausa) return ['fermo', T.stato.paused]
   const lavora = lavoroBot(b)
-  if (aspetta) return ['aspetta', `${aspetta} ${T.stato.waitingOnYou}`, ...(lavora ? [lavora] : [])]
+  if (aspetta) return ['aspetta', T.n.inState(aspetta, T.stato.waitingOnYou), ...(lavora ? [lavora] : [])]
   return lavora ? ['lavoro', lavora] : ['fermo', T.stato.listening]
 }
 /** Lo stato in una riga: «working · 1 waiting on you» per chi fa le due cose insieme. */
@@ -892,7 +895,7 @@ export function flusso(q, ora) {
   // Chi sta al centro: il bot che tiene la coda, se ne è stato scelto uno e c'è.
   const lead = (!q.coda.diTutti && q.bot.find((b) => b.nome === q.coda.bot)) || null
   // Senza un bot scelto al centro c'è la coda di tutti: un nodo che porta alla vista Queue.
-  const snodo = q.coda.diTutti ? { nome: T.diagramma.queue, ico: '·coda', figli: [], foto: null, sua: null, emoji: null, chat: null, previsto: false, snodo: true, stato: [q.coda.aspettano ? 'aspetta' : 'fermo', q.coda.aspettano ? `${q.coda.aspettano} ${T.stato.waitingOnYou}` : `${q.coda.voci.length} ${T.stato.open}`], msg: 0, vivo: false, consegne: 0, inCorso: 0, msgWorker: 0, worker: [], fermi: 0, aspettano: q.coda.aspettano, inCoda: q.coda.voci.length } : null
+  const snodo = q.coda.diTutti ? { nome: T.diagramma.queue, ico: '·coda', figli: [], foto: null, sua: null, emoji: null, chat: null, previsto: false, snodo: true, stato: [q.coda.aspettano ? 'aspetta' : 'fermo', q.coda.aspettano ? T.n.inState(q.coda.aspettano, T.stato.waitingOnYou) : T.n.inState(q.coda.voci.length, T.stato.open)], msg: 0, vivo: false, consegne: 0, inCorso: 0, msgWorker: 0, worker: [], fermi: 0, aspettano: q.coda.aspettano, inCoda: q.coda.voci.length } : null
   const diBot = (b) => {
     const consegne = b.item.flatMap((i) => i.consegne)
     const conWorker = diOggi.filter((m) => (m.da.nome === b.nome && m.a.ruolo === 'worker') || (m.a.nome === b.nome && m.da.ruolo === 'worker'))
@@ -1131,7 +1134,7 @@ export function contaFigli(figli) {
   const freschi = figli.filter((f) => !f.vecchio), vecchi = figli.length - freschi.length
   const n = (s) => freschi.filter((f) => f.stato === s).length
   const fatti = n('finito') + n('fermo')
-  return { attivi: freschi.filter(ATTIVO).length, fatti, vecchi, peggiore: n('aspetta') ? 'aspetta' : n('errore') ? 'errore' : n('lavoro') ? 'lavoro' : 'finito', parole: [[n('lavoro'), T.stato.working], [n('aspetta'), T.stato.waitingOnYou], [n('errore'), T.stato.failed], [fatti, T.stato.done], [vecchi, T.fermo.notUpdated]].filter(([x]) => x).map(([x, t]) => `${x} ${t}`).join(', ') }
+  return { attivi: freschi.filter(ATTIVO).length, fatti, vecchi, peggiore: n('aspetta') ? 'aspetta' : n('errore') ? 'errore' : n('lavoro') ? 'lavoro' : 'finito', parole: [[n('lavoro'), T.stato.working], [n('aspetta'), T.stato.waitingOnYou], [n('errore'), T.stato.failed], [fatti, T.stato.done], [vecchi, T.fermo.notUpdated]].filter(([x]) => x).map(([x, t]) => T.n.inState(x, t)).join(', ') }
 }
 /**
  * I figli di un nodo: un bollino col numero di quelli attivi, a cavallo dell'angolo in alto a sinistra, e
@@ -1287,7 +1290,7 @@ function disegno(f, largo, vista = {}) {
       ? { x: xh, y: Y.lead, w: wh, h: A.lead, k: o.stato[0], forma: 'riga', ico: o.ico, foto: o.foto, sua: o.sua, emoji: o.emoji, ctx: o.ctx || null, server: o.server || '', id, nome: o.nome, righe: [o.snodo ? T.diagramma.allBots : T.diagramma.orchestrator, ...(o.stato[2] ? [{ t: o.stato[2], k: 'lavoro' }] : []), o.stato[1]], azione: chatLead, figli: figliDi(o), ora: f.ora, dice: [o.snodo ? T.hover.queueNode : T.hover.orchestrator(o.nome), o.server ? T.server.livesOn(o.server) : '', dueStati(o.stato), o.ctx ? CTX.riga1(o.ctx) : '', dicePerFigli(o), T.hover.queueLine(o.aspettano, o.inCoda), o.consegne ? T.hover.handoffs(plurale(o.consegne, ...T.n.handoff), o.inCorso) : '', o.msgWorker ? T.hover.todayWithWorkers(messaggi(o.msgWorker)) : '', clicChat(o)], pillola: o.aspettano && o.stato[0] === 'aspetta' ? { azione: azVai('coda'), chiave: 'coda:' + o.nome, dice: [T.hover.tasksWaiting(plurale(o.aspettano, ...T.n.taskIs)), T.hover.queueView] } : null }
       : { x: xh, y: Y.lead, w: wh, h: A.lead, k: 'previsto', forma: 'riga', ico: f.lead, nome: f.lead, righe: [T.diagramma.orchestrator, T.diagramma.notBotYet], classe: 'previsto', dice: [T.hover.orchestrator(f.lead), T.hover.notOrcaBot, T.hover.checkSetting] }
   )
-  const statoUfficio = u.aspettano ? `${u.aspettano} ${T.stato.waitingOnYou}` : u.errori ? `${u.errori} ${T.stato.failing}` : T.diagramma.noOneWaiting
+  const statoUfficio = u.aspettano ? T.n.inState(u.aspettano, T.stato.waitingOnYou) : u.errori ? T.n.inState(u.errori, T.stato.failing) : T.diagramma.noOneWaiting
   nodi.push({ x: xu, y: Y.lead, w: wu, h: A.lead, k: u.aspettano ? 'aspetta' : u.errori ? 'errore' : u.lavoro ? 'lavoro' : 'fermo', forma: 'riga', ico: '·ufficio', nome: T.diagramma.office, righe: [T.diagramma.ofWorking(u.lavoro, u.agenti), statoUfficio], azione: azVista('ufficio'), dice: [T.hover.officeNode, T.hover.agentsWorking(plurale(u.agenti, ...T.n.agent), u.lavoro), statoUfficio, u.incroci ? plurale(u.incroci, ...T.n.overlap) : '', T.hover.officeView] })
 
   // 2. I bot a cui passa il lavoro: quelli veri e quelli in arrivo, tratteggiati.
@@ -1379,7 +1382,7 @@ function disegno(f, largo, vista = {}) {
   }
   // 4. Le pull request: ci arriva il lavoro dei worker.
   if (!mostrati.some((w) => w.pr && w.pr.aperta)) archi.push(arco(`M${m.tu[0]} ${yWkGiu} L${m.tu[0]} ${yPr - 2}`, 'fermo tratto', 0, info(T.hover.workersToPr, T.hover.noWorkerPr)))
-  const statoPr = f.pr.aperte ? `${f.pr.aperte} ${T.stato.open}${f.pr.rosse ? ` · ${f.pr.rosse} ${T.stato.failing}` : ''}` : T.diagramma.noneOpen
+  const statoPr = f.pr.aperte ? `${T.n.inState(f.pr.aperte, T.stato.open)}${f.pr.rosse ? ` · ${T.n.inState(f.pr.rosse, T.stato.failing)}` : ''}` : T.diagramma.noneOpen
   nodi.push({ x: m.tu[0], y: Y.pr, w: m.pr, h: A.pr, k: f.pr.rosse ? 'errore' : 'fermo', forma: 'riga', ico: '·pr', nome: T.diagramma.pullRequests, righe: [statoPr], dice: [T.diagramma.pullRequests, statoPr, T.hover.prLands] })
 
   // 5. Le scritte accanto ai fili restano solo dove non toccano niente: né una carta né un'altra scritta.
@@ -1989,7 +1992,7 @@ export function coda(q, ora, vista = {}) {
     </section>
     <section class="vc-tutto" aria-label="${T.coda.wholeBy(cosa)}">
       ${contatori(c, filtro)}
-      <h2>${T.coda.by(cosa)} <small class="num">${filtro || progetto !== undefined ? T.coda.nOf(quante, c.voci.length) : `${c.voci.length} ${T.stato.open}`}</small></h2>
+      <h2>${T.coda.by(cosa)} <small class="num">${filtro || progetto !== undefined ? T.coda.nOf(quante, c.voci.length) : T.n.inState(c.voci.length, T.stato.open)}</small></h2>
       ${filtri}
       <div class="corsie">${fila.map(corsia).join('') || vuoto}</div>
       <p class="legenda-p muto" aria-hidden="true">${PRIORITA.map((t, p) => `<span><span class="pal p${p}"></span>${t}</span>`).join('')}</p>
@@ -2430,13 +2433,13 @@ function tabellaBot(b, ora, n, q, vista) {
 
   // Item aperti: i numeri; i titoli solo per chi non è l'orchestratore (i suoi sono la coda, nella stessa scheda).
   const conta = (s) => b.item.filter((i) => i.stato === s).length
-  const numeri = [[conta('needs_you'), T.stato.waitingOnYou, T.stato.waitingOnYou, 'aspetta'], [conta('in_progress'), T.stato.inProgress, T.stato.inProgress, 'lavoro'], [conta('planned'), T.stato.planned, T.stato.planned, 'previsto']].filter(([x]) => x).map(([x, uno, molti, kk]) => `<span class="c-${kk} vivo">${x} ${x === 1 ? uno : molti}</span>`).join(', ')
+  const numeri = [[conta('needs_you'), T.stato.waitingOnYou, T.stato.waitingOnYou, 'aspetta'], [conta('in_progress'), T.stato.inProgress, T.stato.inProgress, 'lavoro'], [conta('planned'), T.stato.planned, T.stato.planned, 'previsto']].filter(([x]) => x).map(([x, uno, molti, kk]) => `<span class="c-${kk} vivo">${T.n.inState(x, x === 1 ? uno : molti)}</span>`).join(', ')
   const titoli = eLaCoda ? '' : [...b.item].sort((x, y) => (y.stato === 'needs_you') - (x.stato === 'needs_you') || x.numero - y.numero).slice(0, 4).map((i) => {
     const [nome, t] = STATO_ITEM[i.stato] || ['fermo', i.stato]
     const fatte = i.consegne.filter((x) => x.stato === 'completed').length
     return `<li class="c-${chiave(nome)}"><span class="m" aria-hidden="true">${i.stato === 'needs_you' ? '◆' : '◇'}</span><span>${e(titoloPulito(q, b, i))} <span class="vivo">${e(t)}</span>${i.consegne.length ? ` <span class="muto">· ${T.bot.handoffsClosed(fatte, plurale(i.consegne.length, ...T.n.handoff))}</span>` : ''}</span></li>`
   }).join('')
-  const item = b.item.length ? `<b class="num">${b.item.length}</b> ${T.stato.open}${numeri ? `: ${numeri}` : ''}${eLaCoda ? ` · <button type="button" class="collega"${azVai('coda')}>${T.bot.goQueue}</button>` : ''}${titoli ? `<ul class="righe">${titoli}${b.item.length > 4 ? `<li class="muto"><span></span><span>${T.bot.andMore(b.item.length - 4)}</span></li>` : ''}</ul>` : ''}` : `<span class="muto">${T.bot.noOpenItems}</span>`
+  const item = b.item.length ? `${T.n.inState(`<b class="num">${b.item.length}</b>`, T.stato.open)}${numeri ? `: ${numeri}` : ''}${eLaCoda ? ` · <button type="button" class="collega"${azVai('coda')}>${T.bot.goQueue}</button>` : ''}${titoli ? `<ul class="righe">${titoli}${b.item.length > 4 ? `<li class="muto"><span></span><span>${T.bot.andMore(b.item.length - 4)}</span></li>` : ''}</ul>` : ''}` : `<span class="muto">${T.bot.noOpenItems}</span>`
 
   // Gli agenti che il bot ha avviato: worker, agenti nei suoi spazi di lavoro, sub-agenti. Quanti e in che
   // stato, poi uno per riga (i worker con la PR e i controlli); le schede ferme in un numero.
@@ -2451,11 +2454,11 @@ function tabellaBot(b, ora, n, q, vista) {
     const nome = f.apri ? `<button type="button" class="collega nome"${apri(f.apri)}>${e(f.nome)}</button>` : `<span class="nome-figlio">${e(f.nome)}</span>`
     if (f.vecchio) return `<li class="c-fermo vecchio">${segno('fermo')}<span>${nome} ${nonAggiornato(0)}<span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span></span></span></li>`
     return `<li class="c-${kk}">${segno(kk)}<span>${nome} <span class="vivo">${STATO_FIGLIO[f.stato] || e(f.stato)}${f.da ? T.tempo.forDur(durata((ora - f.da) / 1000)) : ''}</span>
-      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${e(`${rifPr(w.pr)} ${w.pr.stato}`.trim())}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(w.pr.controlli || T.pr.none))}</span>` : ''}</span></span></li>`
+      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${e(`${rifPr(w.pr)} ${T.pr.stateWord[w.pr.stato] || w.pr.stato}`.trim())}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(T.pr.checkWord[w.pr.controlli] || w.pr.controlli || T.pr.none))}</span>` : ''}</span></span></li>`
   }).join('')
   const subFatti = b.subConclusi ? ` <span class="muto">· ${T.bot.subFinished(plurale(b.subConclusi, ...T.n.subAgent))}</span>` : ''
   const lavori = figli.length
-    ? `<b class="num">${figli.length}</b> ${T.bot.started}: ${[['lavoro', T.stato.working, 'lavoro'], ['aspetta', T.stato.waitingOnYou, 'aspetta'], ['errore', T.stato.failed, 'errore']].map(([st, t, kk]) => [figli.filter((f) => f.stato === st && !f.vecchio).length, t, kk]).filter(([x]) => x).map(([x, t, kk]) => `<span class="c-${kk} vivo">${x} ${t}</span>`).concat(totali.fatti ? [`<span class="muto">${totali.fatti} ${T.stato.done}</span>`] : [], totali.vecchi ? [`<span class="non-agg">${totali.vecchi} ${T.fermo.notUpdated}</span>`] : []).join(', ')}${subFatti}<ul class="righe">${righeFigli}${figli.length > 6 ? `<li class="muto"><span></span><span>${T.bot.andMore(figli.length - 6)}</span></li>` : ''}</ul>${fermi ? `<span class="muto">${T.bot.andIdleTabs(plurale(fermi, ...T.n.idleTab))}</span>` : ''}`
+    ? `${T.n.inState(`<b class="num">${figli.length}</b>`, T.bot.started)}: ${[['lavoro', T.stato.working, 'lavoro'], ['aspetta', T.stato.waitingOnYou, 'aspetta'], ['errore', T.stato.failed, 'errore']].map(([st, t, kk]) => [figli.filter((f) => f.stato === st && !f.vecchio).length, t, kk]).filter(([x]) => x).map(([x, t, kk]) => `<span class="c-${kk} vivo">${T.n.inState(x, t)}</span>`).concat(totali.fatti ? [`<span class="muto">${T.n.inState(totali.fatti, T.stato.done)}</span>`] : [], totali.vecchi ? [`<span class="non-agg">${T.n.inState(totali.vecchi, T.fermo.notUpdated)}</span>`] : []).join(', ')}${subFatti}<ul class="righe">${righeFigli}${figli.length > 6 ? `<li class="muto"><span></span><span>${T.bot.andMore(figli.length - 6)}</span></li>` : ''}</ul>${fermi ? `<span class="muto">${T.bot.andIdleTabs(plurale(fermi, ...T.n.idleTab))}</span>` : ''}`
     : `<span class="muto">${T.bot.noAgents}${fermi ? `, ${plurale(fermi, ...T.n.idleTab)}` : ''}</span>${subFatti}`
 
   const prossime = b.automazioni.filter((a) => a.attiva && a.prossima).sort((x, y) => x.prossima - y.prossima)

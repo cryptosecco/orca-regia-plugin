@@ -1,13 +1,14 @@
 // The text table of the panel: every sentence, label, tooltip and status word a person reads lives
 // here, in English, the base language. The views (viste.js) and the glue (regia.js) take all their text from `T`.
 // A language is another object with the same keys (strings, or functions that return strings when the text holds
-// values): Simplified Chinese is in testi.zh.js. A key a language does not have falls back to English.
+// values): Simplified Chinese is in testi.zh.js, Korean in testi.ko.js. A key a language does not have falls back to English.
 // `T` is one object for the whole panel and `impostaLingua` refills it in place, so a module that keeps `T` or one of
 // its sections (`const G = T.gerarchia`) reads the new language at its next use, with no reload. A module must not
 // keep a single string of it in a constant, though: a string does not change by itself.
-// Plural pairs are `[one, many]`, used as `plurale(n, ...T.n.agent)`.
+// Plural pairs are `[one, many]`, used as `plurale(n, ...T.n.agent)`: the number goes in front, or where the words say `{n}`.
 import { EDIZIONE } from './edizione.js'
 import { ZH } from './testi.zh.js'
+import { KO } from './testi.ko.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -42,7 +43,9 @@ const TESTI = {
     room: ['room', 'rooms'],
     subAgentWorking: ['sub-agent working', 'sub-agents working'],
     automationOff: ['automation off', 'automations off'],
-    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`]
+    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`],
+    // How many are in a state («3 waiting on you»): `n` may be a number or the HTML of one.
+    inState: (n, what) => `${n} ${what}`
   },
 
   // Time.
@@ -62,6 +65,7 @@ const TESTI = {
   stato: {
     working: 'working',
     waitingOnYou: 'waiting on you',
+    waiting: 'waiting',
     forYou: 'for you',
     // Two states at once: who has something waiting on you and is working meanwhile.
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
@@ -640,6 +644,9 @@ const TESTI = {
     // A GitLab merge request: GitLab writes them with "!".
     mr: (n) => `MR !${n}`,
     checks: (x) => `checks: ${x}`,
+    // The words Orca itself gives for a pull request and for its checks, on a bot's card; any other word is shown as it comes.
+    stateWord: { open: 'open', draft: 'draft', merged: 'merged', closed: 'closed' },
+    checkWord: { success: 'success', passing: 'passing', failure: 'failure', failing: 'failing', pending: 'pending', neutral: 'neutral' },
     none: 'none',
     state: { errore: 'failing', finito: 'passed', lavoro: 'running', fermo: 'none' }
   },
@@ -1161,7 +1168,7 @@ const TESTI = {
   // The language of the panel: the first section of the preferences (lingua.js). Its title is in both languages, in both tables.
   lingua: {
     head: 'language · 语言',
-    names: { en: 'English', 'zh-CN': '简体中文 (Simplified Chinese)' },
+    names: { en: 'English', 'zh-CN': '简体中文 (Simplified Chinese)', ko: '한국어 (Korean)' },
     failed: (reason) => `The language was not saved: ${reason}`
   },
   // The few fixed phrases the worker writes into the data when it has nothing better (a permission request with no
@@ -1190,10 +1197,10 @@ const TESTI = {
 }
 
 /** The languages of the panel, in the order of the preferences. The first one is the base, complete language. */
-export const LINGUE = ['en', 'zh-CN']
+export const LINGUE = ['en', 'zh-CN', 'ko']
 export const linguaValida = (l) => typeof l === 'string' && LINGUE.includes(l)
 /** The tables as they are written, before the fallback and the overrides: the tests compare them. */
-export const TABELLE = { en: TESTI, 'zh-CN': ZH }
+export const TABELLE = { en: TESTI, 'zh-CN': ZH, ko: KO }
 
 const aRami = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
 /** The table, with the words of edizione.js over it: only the keys named there change. */
@@ -1240,10 +1247,11 @@ export function impostaLingua(nuova) {
 }
 
 /**
- * The language to start from when nobody chose one: Chinese if the first language of the system is Chinese,
+ * The language to start from when nobody chose one: Chinese or Korean if that is the first language of the system,
  * otherwise English. `lingue` is `navigator.languages` (most wanted first).
  */
 export function linguaDiSistema(lingue = globalThis.navigator?.languages ?? [globalThis.navigator?.language]) {
   const prima = String((Array.isArray(lingue) ? lingue[0] : lingue) ?? '').toLowerCase()
+  if (/^ko(?:[-_]|$)/.test(prima)) return 'ko'
   return prima === 'zh' || prima.startsWith('zh-') || prima.startsWith('zh_') ? 'zh-CN' : 'en'
 }

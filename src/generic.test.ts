@@ -3492,6 +3492,8 @@ test('the card lists the sub-agents under their count, a few at most, in English
   assert.equal(typeof (ZH as any).stat.subMore, 'function')
   assert.match((ZH as any).stat.subMore(3), /3/)
   assert.notEqual((ZH as any).stat.subMore(3), T.stat.subMore(3))
+  const { KO } = await import('../panel/testi.ko.js')
+  assert.equal((KO as any).stat.subMore(3), '3개 더')
 })
 
 // ---------- the number of the status bar is the number of the Queue (0.12.5, from pull request 42 by Arkadiy Goykhberg) ----------
