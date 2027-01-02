@@ -104,8 +104,13 @@ const vive = (fai) => new Proxy({}, { get: (_, k) => fai()[k], has: (_, k) => k 
 /** Gli stati viaggiano in italiano nel quadro (sono chiavi); a schermo vanno nella lingua scelta. */
 const PAROLE = vive(() => ({ 'al lavoro': T.stato.working, 'aspetta te': T.stato.waitingOnYou, finito: T.stato.done, errore: T.stato.error, fermo: T.stato.idle, previsto: T.stato.planned }))
 export const dici = (s) => PAROLE[s] || s
+/** Lo stato accanto a quanti lo hanno: «working 5». */
+const diciIn = (s, n) => {
+  const forme = { 'al lavoro': T.n.working, 'aspetta te': T.n.waitingOnYou, fermo: T.n.idle }[s]
+  return forme ? forma(n, ...forme) : dici(s)
+}
 const stato = (nome, testo) => `<span class="stato ${chiave(nome)}">${segno(chiave(nome))}${e(testo || dici(nome))}</span>`
-const STATO_ITEM = vive(() => ({ needs_you: ['aspetta te', T.stato.waitingOnYou], in_progress: ['al lavoro', T.stato.inProgress], done: ['finito', T.stato.closed], closed: ['finito', T.stato.closed], blocked: ['errore', T.stato.blocked], snoozed: ['fermo', T.stato.snoozed], planned: ['previsto', T.stato.planned] }))
+const STATO_ITEM = vive(() => ({ needs_you: ['aspetta te', T.stato.waitingOnYou], in_progress: ['al lavoro', T.stato.inProgress], done: ['finito', T.stato.closed], closed: ['finito', T.stato.closed], blocked: ['errore', T.stato.blocked], snoozed: ['fermo', T.stato.snoozed], waiting: ['fermo', T.stato.waiting], planned: ['previsto', T.stato.planned] }))
 export { plurale }
 
 // ---------- le frasi fisse del worker, nella lingua scelta ----------
@@ -124,6 +129,9 @@ function chiLavora(t) {
   const p = /^project ([\s\S]*): (\d+) agents?, (?:(\d+) working|idle)$/.exec(t)
   return p ? T.daWorker.projectSummary(p[1], Number(p[2]), Number(p[3] || 0)) : t
 }
+/** Chi ha scritto un messaggio, quando il worker non ne sa il nome: il ruolo con la parola che mette al suo posto. */
+const SENZA_NOME = { 'bot session': 'session', 'coordinatore coordinator': 'coordinator', 'worker worker': 'worker' }
+const chiScrive = (x) => (Object.hasOwn(SENZA_NOME, `${x?.ruolo} ${x?.nome}`) ? { ...x, nome: T.daWorker[SENZA_NOME[`${x.ruolo} ${x.nome}`]] } : x)
 const conChiLavora = (v) => (typeof v.chi === 'string' && v.chi ? { ...v, chi: chiLavora(v.chi) } : v)
 /** Una di quelle frasi fisse, in inglese o già nella lingua scelta: non dice niente di suo. */
 export const fraseFissa = (t) => Object.hasOwn(FRASI_WORKER, t) || Object.values(FRASI_WORKER).some((k) => T.daWorker[k] === t)
@@ -135,6 +143,7 @@ export function nellaLingua(q) {
     ...(Array.isArray(q.progetti) ? { progetti: q.progetti.map((p) => ({ ...p, agenti: p.agenti.map((a) => (Object.hasOwn(FRASI_WORKER, a.dettaglio) ? { ...a, dettaglio: fraseWorker(a.dettaglio) } : a)) })) } : {}),
     ...(Array.isArray(q.attese) ? { attese: q.attese.map((a) => (Object.hasOwn(FRASI_WORKER, a.titolo) || Object.hasOwn(FRASI_WORKER, a.dove) ? { ...a, titolo: fraseWorker(a.titolo), dove: fraseWorker(a.dove) } : a)) } : {}),
     ...(Array.isArray(q.coda?.voci) ? { coda: { ...q.coda, voci: q.coda.voci.map(conChiLavora), ...(Array.isArray(q.coda.altre) ? { altre: q.coda.altre.map(conChiLavora) } : {}) } } : {}),
+    ...(Array.isArray(q.messaggi) ? { messaggi: q.messaggi.map((m) => ({ ...m, da: chiScrive(m.da), a: chiScrive(m.a) })) } : {}),
     ...(Array.isArray(q.team) ? { team: q.team.map((t) => ({ ...t, nome: nomeTeam(t) })) } : {})
   }
 }
@@ -320,10 +329,10 @@ export function schedaProva(q, ora, vista = {}) {
   const agente = q.progetti.flatMap((pr) => pr.agenti.map((a) => ({ a, chiave: chiaveAgente(a, pr.nome) }))).find((x) => (sbx.perAgente.get(x.chiave) || []).includes(p))
   const delBot = q.bot.find((b) => (sbx.perBot.get(b.id) || []).includes(p))
   const chi = [agente ? agente.a.nome : delBot ? delBot.nome : p.bot, NOME_PROGRAMMA[p.agente] || p.agente].filter(Boolean).filter((t, i, v) => v.indexOf(t) === i).join(' · ')
-  const limiti = [p.tempoMax === null ? '' : `${p.tempoMax} s`, p.cpuMax === null ? '' : `CPU ${p.cpuMax} s`, p.memMaxMb === null ? '' : `${p.memMaxMb} MB`].filter(Boolean).join(' · ')
+  const limiti = [p.tempoMax === null ? '' : `${p.tempoMax}${T.tempo.unit.s}`, p.cpuMax === null ? '' : `CPU ${p.cpuMax}${T.tempo.unit.s}`, p.memMaxMb === null ? '' : `${p.memMaxMb} ${T.sandbox.mb}`].filter(Boolean).join(' · ')
   const rete = p.rete ? T.sandbox.netOnly(e(p.dominio || T.sandbox.oneDomain)) : T.sandbox.netClosed
   const dalVivo = viva
-    ? rigaStat('', T.sandbox.k.elapsed, p.secondi === null ? (p.stato === 'avvio' ? T.sandbox.startingDots : '') : durata(p.secondi)) + rigaStat('', T.sandbox.k.memory, p.memoriaMb === null ? '' : `${p.memoriaMb} MB${p.memMaxMb === null ? '' : ` <span class="muto">${T.sandbox.of(p.memMaxMb)}</span>`}`) + rigaStat('', T.sandbox.k.processes, p.processi === null ? '' : String(p.processi))
+    ? rigaStat('', T.sandbox.k.elapsed, p.secondi === null ? (p.stato === 'avvio' ? T.sandbox.startingDots : '') : durata(p.secondi)) + rigaStat('', T.sandbox.k.memory, p.memoriaMb === null ? '' : `${p.memoriaMb} ${T.sandbox.mb}${p.memMaxMb === null ? '' : ` <span class="muto">${T.sandbox.of(p.memMaxMb)}</span>`}`) + rigaStat('', T.sandbox.k.processes, p.processi === null ? '' : String(p.processi))
     : ''
   const r = vista.registro
   const registro = viva
@@ -1106,6 +1115,12 @@ const ACCESI = ['vivo', 'aspetta', 'finito', 'errore']
 const scritta = (x, y, t, classe = '', ancora = 'middle', extra = '') => `<text class="arco-testo ${classe}${/data-(apri|vai|vista)=/.test(extra) ? ' clic' : ''}${extra ? ' sensibile' : ''}" x="${Math.round(x)}" y="${Math.round(y)}" text-anchor="${ancora}"${extra}${extra ? ' aria-hidden="true"' : ''}>${e(t)}</text>`
 const STATO_WORKER = { 'al lavoro': 'lavoro', 'aspetta te': 'aspetta', finito: 'finito', errore: 'errore' }
 const CONTROLLI = T.pr.state
+// Sulla scheda di un bot lo stato di una PR e dei suoi controlli si leggono come li dice Orca; nelle altre lingue, tradotti.
+const parolaPr = (pr) => {
+  const s = String(pr.stato ?? '').toLowerCase()
+  return lingua() !== LINGUE[0] && Object.hasOwn(T.board.pr, s) ? T.board.pr[s] : pr.stato
+}
+const esitoControlli = (pr) => (lingua() !== LINGUE[0] && pr.controlli ? CONTROLLI[controlli(pr)] : pr.controlli || T.pr.none)
 
 /**
  * Un nodo: riquadro, icona e fino a tre righe. `k` è lo stato (dà il colore), `forma` è «riga»
@@ -2461,7 +2476,7 @@ function tabellaBot(b, ora, n, q, vista) {
     const nome = f.apri ? `<button type="button" class="collega nome"${apri(f.apri)}>${e(f.nome)}</button>` : `<span class="nome-figlio">${e(f.nome)}</span>`
     if (f.vecchio) return `<li class="c-fermo vecchio">${segno('fermo')}<span>${nome} ${nonAggiornato(0)}<span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span></span></span></li>`
     return `<li class="c-${kk}">${segno(kk)}<span>${nome} <span class="vivo">${STATO_FIGLIO[f.stato] || e(f.stato)}${f.da ? T.tempo.forDur(durata((ora - f.da) / 1000)) : ''}</span>
-      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${e(`${rifPr(w.pr)} ${w.pr.stato}`.trim())}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(w.pr.controlli || T.pr.none))}</span>` : ''}</span></span></li>`
+      <span class="etichette"><span class="etichetta">${TIPO_FIGLIO[f.tipo] || TIPO_FIGLIO.agente}</span>${f.tipo === 'sub' ? '' : suCosa(f, q, 'etichetta')}${w && w.pr ? `<span class="etichetta">${e(`${rifPr(w.pr)} ${parolaPr(w.pr)}`.trim())}</span><span class="etichetta${ctl && ctl !== 'fermo' ? ` c-${ctl} vivo` : ''}">${T.pr.checks(e(esitoControlli(w.pr)))}</span>` : ''}</span></span></li>`
   }).join('')
   const subFatti = b.subConclusi ? ` <span class="muto">· ${T.bot.subFinished(plurale(b.subConclusi, ...T.n.subAgent))}</span>` : ''
   const lavori = figli.length
@@ -2626,7 +2641,7 @@ function scrivania(a, ora, n = 0, fotoBot = new Map(), q = null, prove = null) {
   const altro = [a.scheda && a.scheda !== a.nome ? T.ufficio.tab(a.scheda) : '', a.inSfondo ? T.ufficio.inBackground : '', !a.inOrca && !a.bot ? T.ufficio.outsideOrca : ''].filter(Boolean)
   const fa = a.stato === 'aspetta te' && a.domanda ? a.domanda : a.dettaglio
   return `<li><button type="button" class="scrivania carta c-${k} ${k}${viva ? ' viva' : ' ferma'}${a.insieme ? ' anche-lavoro' : ''}${a.statoVecchio ? ' stato-vecchio' : ''}"${apri({ percorso: a.cartella, terminale: a.terminale, server: a.server })}>
-    <span class="tag">${nn(n)} ${e(tipo)}${a.ruolo ? ` · ${e(a.ruolo)}` : ''}</span>
+    <span class="tag">${nn(n)} ${e(tipo)}${a.ruolo ? ` · ${e(a.ruolo === 'worker' ? T.daWorker.worker : a.ruolo)}` : ''}</span>
     <span class="chi">${ritratto({ nome: a.nome, bot: a.bot, ...fotoBot.get(a.nome.toLowerCase()), ...cartDi(a, q), sbx: prove, ctx: ctxDi(a) })}
       ${nomeInScheda(a, delBot(q, a), 'nome')}${numeroCtx(a)}
       ${a.insieme ? `<span class="s taglia">${dueSegni(a.insieme)}</span>` : `<span class="s taglia">${segno(k)} <span class="da">${e(da)}</span></span>`}${suCosa(a, q)}
@@ -2667,7 +2682,7 @@ export function ufficio(q, ora, vista = {}) {
   const nota = q.fonti.motore.spento
     ? T.ufficio.notes.cliOff[q.fonti.ufficioDa] || ''
     : q.fonti.ufficioDa === 'cli' && q.fonti.motore.ultimi ? T.ufficio.notes.cliWithLast : (T.ufficio.notes.full[q.fonti.ufficioDa] || '') + (q.fonti.ufficioDa === 'motore' && CTX.presente(q) ? T.contesto.officeNote : '')
-  const filtri = `<div class="filtri legenda"><button type="button" data-filtro-stato="" data-k="stato:tutti" aria-pressed="${!filtro}"><i></i>${T.coda.all} <b>${tutti.length}</b></button>${fornitore ? `<button type="button" class="c-menta" data-vista="ufficio" data-stato="${e(filtro)}" data-fornitore="" aria-pressed="true" aria-label="${e(T.ufficio.onlyAria(nomeFornitore))}">${marchio(fornitore, { loghi: conLoghi(q), dice: nomeFornitore })}${T.ufficio.only}</button>` : ''}${stati.map((s) => `<button type="button" class="c-${chiave(s)}" data-filtro-stato="${s}" aria-pressed="${filtro === s}"><i></i>${dici(s)} <b>${conta(s)}</b></button>`).join('')}</div>`
+  const filtri = `<div class="filtri legenda"><button type="button" data-filtro-stato="" data-k="stato:tutti" aria-pressed="${!filtro}"><i></i>${T.coda.all} <b>${tutti.length}</b></button>${fornitore ? `<button type="button" class="c-menta" data-vista="ufficio" data-stato="${e(filtro)}" data-fornitore="" aria-pressed="true" aria-label="${e(T.ufficio.onlyAria(nomeFornitore))}">${marchio(fornitore, { loghi: conLoghi(q), dice: nomeFornitore })}${T.ufficio.only}</button>` : ''}${stati.map((s) => `<button type="button" class="c-${chiave(s)}" data-filtro-stato="${s}" aria-pressed="${filtro === s}"><i></i>${diciIn(s, conta(s))} <b>${conta(s)}</b></button>`).join('')}</div>`
   const modo = `<div class="modo-ufficio" role="group" aria-label="${T.ufficio.howToShow}"><button type="button" data-ufficio-lista="" data-k="modo:mappa" aria-pressed="${!vista.lista}">${T.ufficio.map}</button><button type="button" data-ufficio-lista="1" data-k="modo:lista" aria-pressed="${Boolean(vista.lista)}">${T.ufficio.list}</button></div>`
   const sbx = inSandbox(q), conSandbox = sbx.presente && (sbx.vive.length || sbx.finite.length)
   const vuoteHtml = `${vuote.length ? `<h2>${T.ufficio.emptyRooms} <small class="num">${vuote.length}</small></h2><div class="vuote">${vuote.map((p) => `<span class="etichetta">${e(p.nome)} · ${plurale(p.schede.length, ...T.n.tab)}</span>`).join('')}</div>` : ''}`

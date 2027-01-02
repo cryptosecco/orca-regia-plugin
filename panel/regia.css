@@ -507,6 +507,7 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .invio-scelte .scegli { max-width: 100%; }
 .server-abbinati p { margin-top: 4px; }
 .dec-piede { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 11px; padding: 8px 12px 10px; }
+.dec-piede .num { flex: none; }
 .dec-piede .va { margin-left: auto; color: var(--menta2); }
 .dec-piede .va:hover { color: var(--menta); }
 .sola-lettura { margin-top: 8px; font-size: 11px; }

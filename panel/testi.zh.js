@@ -55,6 +55,7 @@ export const ZH = {
     providerAgent: (nome) => due(`个 ${nome} 智能体`),
     working: due('工作中'),
     waitingOnYou: due('等你处理'),
+    idle: due('空闲'),
     forYou: due('待你'),
     itemOpen: due('未完成'),
     prOpen: due('未完成')
@@ -83,6 +84,7 @@ export const ZH = {
     inProgress: '进行中',
     closed: '已关闭',
     blocked: '受阻',
+    waiting: '等待中',
     snoozed: '已推迟',
     paused: '已暂停',
     listening: '待命',
@@ -750,6 +752,7 @@ export const ZH = {
     oneDomain: '一个域名',
     netClosed: '关闭',
     of: (n) => `共 ${n}`,
+    mb: 'MB',
     k: { command: '命令', folder: '文件夹', network: '网络', limits: '限制', elapsed: '已用时', memory: '内存', processes: '进程' },
     logLater: '日志在运行结束时写入：在此之前这张卡片是实时的。',
     log: '日志',
@@ -1099,8 +1102,8 @@ export const ZH = {
     }
   },
   lingua: {
-    head: 'language · 语言',
-    names: { en: 'English（英文）', 'zh-CN': '简体中文' },
+    head: 'language · 语言 · язык',
+    names: { en: 'English（英文）', 'zh-CN': '简体中文', ru: 'Русский（俄文）' },
     failed: (reason) => `语言没有保存：${reason}`
   },
   daWorker: {
@@ -1109,6 +1112,9 @@ export const ZH = {
     allBots: '所有 Bot',
     otherBots: '其他 Bot',
     ownQueue: '它自己的队列',
+    session: '会话',
+    coordinator: '协调者',
+    worker: 'Worker',
     workerNamed: (titolo, altri) => `Worker «${titolo}»${altri ? ` 等 ${altri + 1} 个` : ''}`,
     projectSummary: (nome, agenti, lavorano) => `项目 ${nome}：${agenti} 个智能体，${lavorano ? `${lavorano} 个工作中` : '空闲'}`,
     teamOf: (nome) => `${nome} 团队`
