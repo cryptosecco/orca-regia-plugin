@@ -507,6 +507,7 @@ i.pezzo > i { position: absolute; top: 0; bottom: 0; }
 .invio-scelte .scegli { max-width: 100%; }
 .server-abbinati p { margin-top: 4px; }
 .dec-piede { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 11px; padding: 8px 12px 10px; }
+.dec-piede .num { flex: none; }
 .dec-piede .va { margin-left: auto; color: var(--menta2); }
 .dec-piede .va:hover { color: var(--menta); }
 .sola-lettura { margin-top: 8px; font-size: 11px; }
@@ -826,8 +827,7 @@ button.fp:hover, button.fp[aria-expanded="true"] { outline: 1px solid var(--ment
 .carta.ferma .stat .r:not(.ctx)::before { content: "·"; color: var(--spento); width: var(--sep); text-align: center; flex: none; }
 .carta.ferma .stat .ctx, .carta.ferma .stat .mancanti { padding-left: var(--sep); }
 .carta.ferma .stat .v { color: var(--tenue); }
-.carta.ferma .stat .cache .v::before { content: "cache "; }
-.carta.ferma .stat .sub .v::before { content: "↳ sub "; }
+.carta.ferma .stat .v[data-corto]::before { content: attr(data-corto) " "; }
 .carta.ferma .stat .ctx { order: 9; flex: 1 0 100%; gap: 8px; margin-top: 2px; }
 .carta.ferma .stat .mancanti { display: block; order: 8; }
 .vuote { display: flex; flex-wrap: wrap; gap: 4px 8px; }

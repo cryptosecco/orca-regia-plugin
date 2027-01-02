@@ -2618,6 +2618,46 @@ test('choices to a bot that does not own the item: its Home chat, with the owner
   assert.ok(f.invii[0].ingresso.split('\n').includes('Item of: Sage'))
 })
 
+test('a choice that may have arrived says so with a flag, and the panel says it in every language (#48)', async () => {
+  const V = await import('../panel/viste.js')
+  const { TABELLE, T, impostaLingua, lingua } = await import('../panel/testi.js')
+  const f = finte()
+  const { worker } = await monta(f, {}, scelto(BOTS.atlas))
+  const q = await worker.request('regia.aggiorna')
+  const voce = q.coda.voci.find((v: any) => v.uid === DODICI.item)
+  const html = (es: any) => V.domanda(voce, 'fila', { [V.chiaveScelta(voce.uid, 'ev-12', 0)]: { o: 1, ...es } }, 'Atlas', { azione: '' }, [])
+  // The command was stopped half way: it may have arrived. The worker's reason is in English, in any language of the panel.
+  f.dip.lanciaCon = async () => { throw Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM' }) }
+  const ferma = await worker.request('regia.scelta', DODICI)
+  assert.equal(ferma.stato, 'errore')
+  assert.equal(ferma.forse, true)
+  // Orca refused it: nothing left.
+  f.dip.lanciaCon = async () => JSON.stringify({ ok: false, error: { message: 'No such bot' } })
+  const rifiutata = await worker.request('regia.scelta', DODICI)
+  assert.deepEqual([rifiutata.stato, 'forse' in rifiutata], ['errore', false])
+  const di = (t: (x: string, chi: string) => string, motivo: string) => t(V.e(motivo), 'Atlas')
+  const prima = lingua()
+  try {
+    for (const l of Object.keys(TABELLE)) {
+      impostaLingua(l)
+      // The worker's reasons, and the panel's own when the worker does not answer, which are in the language of the panel.
+      for (const motivo of [ferma.motivo, T.pannello.workerSlow, T.pannello.workerNoAnswer('closed')]) {
+        const forse = html({ stato: 'errore', motivo, forse: true })
+        assert.ok(forse.includes(di(T.coda.notConfirmed, motivo)) && !forse.includes(di(T.coda.notSent, motivo)), `${l}: ${motivo}`)
+      }
+      const no = html({ stato: 'errore', motivo: rifiutata.motivo })
+      assert.ok(no.includes(di(T.coda.notSent, rifiutata.motivo)) && !no.includes(di(T.coda.notConfirmed, rifiutata.motivo)), l)
+      assert.notEqual(T.fila.twinUnsure('x'), T.fila.twinFailed('x'))
+    }
+  } finally {
+    impostaLingua(prima)
+  }
+  // The glue: no answer from the worker is a «maybe», and the flag of an answer reaches the page.
+  const colla = readFileSync(new URL('../panel/regia.js', import.meta.url), 'utf8')
+  assert.match(colla, /esito = \{ stato: 'errore', forse: true, motivo: errore\?\.code === 'timeout'/)
+  assert.match(colla, /forse: esito\?\.forse === true/)
+})
+
 /** Puts an item of the demo in a chat of a group of bots, as `bot item show` and `bot item list` give it. */
 const inUnGruppo = (f: Finte, bot: { id: string }, numero: number) => {
   const i = ((f.cli[`bot item list --bot ${bot.id}`] as any)?.items ?? []).find((x: any) => x.number === numero)
@@ -3492,6 +3532,126 @@ test('the card lists the sub-agents under their count, a few at most, in English
   assert.equal(typeof (ZH as any).stat.subMore, 'function')
   assert.match((ZH as any).stat.subMore(3), /3/)
   assert.notEqual((ZH as any).stat.subMore(3), T.stat.subMore(3))
+})
+
+test('the word after a number takes the form its language asks for: two in English and Chinese, three in Russian', async () => {
+  const { forma, plurale } = await import('../panel/plurali.js')
+  const V = await import('../panel/viste.js')
+  const { TABELLE } = await import('../panel/testi.js')
+  const N = [0, 1, 2, 4, 5, 11, 12, 14, 20, 21, 22, 25, 101, 111, 112, 121]
+  // Two forms: one, and everything else, as it has always been.
+  assert.deepEqual(N.map((n) => forma(n, 'one', 'many')), N.map((n) => (n === 1 ? 'one' : 'many')))
+  assert.equal(plurale(1, ...TABELLE.en.n.agent), '1 agent')
+  assert.equal(plurale(21, ...TABELLE.en.n.agent), '21 agents')
+  assert.equal(V.plurale, plurale)
+  // Three: the last two digits decide.
+  assert.deepEqual(N.map((n) => forma(n, 'one', 'few', 'many')), ['many', 'one', 'few', 'few', 'many', 'many', 'many', 'many', 'many', 'one', 'few', 'many', 'one', 'many', 'many', 'one'])
+  // A word that does not change can be given alone.
+  assert.equal(plurale(3, 'done'), '3 done')
+  // The words that say a state after a number are the state's own, so a count and a label never disagree.
+  for (const [l, t] of Object.entries(TABELLE) as [string, any][]) {
+    assert.equal(t.n.working[0], t.stato.working, l)
+    assert.equal(t.n.waitingOnYou[0], t.stato.waitingOnYou, l)
+    assert.equal(t.n.forYou.length, t.n.waitingOnYou.length, l)
+  }
+})
+
+test('every language has the whole table: the same keys as English and the same kinds of values', async () => {
+  const { LINGUE, TABELLE } = await import('../panel/testi.js')
+  assert.deepEqual(Object.keys(TABELLE), LINGUE)
+  const ramo = (x: any) => typeof x === 'object' && x !== null && !Array.isArray(x)
+  // A list after a number has as many forms as its language needs: what is compared is that it is a list.
+  const tipo = (x: any) => (Array.isArray(x) ? 'list' : typeof x === 'function' ? `function of ${x.length}` : typeof x)
+  const chiavi = (x: any, via = ''): string[] => Object.entries(x).flatMap(([k, v]) => (ramo(v) ? chiavi(v, `${via}${k}.`) : [`${via}${k}: ${tipo(v)}`]))
+  const inglese = chiavi(TABELLE.en).sort()
+  for (const l of LINGUE) assert.deepEqual(chiavi((TABELLE as any)[l]).sort(), inglese, l)
+})
+
+test('the panel in Russian: counts agree with their word, nothing is left in English by accident, and the choice is kept', async () => {
+  const V = await import('../panel/viste.js')
+  const L = await import('../panel/lingua.js')
+  const { LINGUE, T, TABELLE, impostaLingua, lingua, linguaDiSistema } = await import('../panel/testi.js')
+  const { plurale } = await import('../panel/plurali.js')
+  const RU = TABELLE.ru as any
+  const N = [1, 2, 5, 11, 21, 22, 111]
+  const tutti = (f: (n: number) => string) => N.map(f)
+  assert.deepEqual(tutti((n) => plurale(n, ...RU.n.agent)), ['1 агент', '2 агента', '5 агентов', '11 агентов', '21 агент', '22 агента', '111 агентов'])
+  assert.deepEqual(tutti((n) => plurale(n, ...RU.n.openItem)), ['1 открытая задача', '2 открытые задачи', '5 открытых задач', '11 открытых задач', '21 открытая задача', '22 открытые задачи', '111 открытых задач'])
+  assert.deepEqual(tutti(RU.scad.inDays), ['через 1 день', 'через 2 дня', 'через 5 дней', 'через 11 дней', 'через 21 день', 'через 22 дня', 'через 111 дней'])
+  // The verb follows the number of a count that is already written.
+  assert.deepEqual(tutti((n) => RU.hover.tasksWaiting(plurale(n, ...RU.n.taskIs))), ['1 задача ждёт вас', '2 задачи ждут вас', '5 задач ждут вас', '11 задач ждут вас', '21 задача ждёт вас', '22 задачи ждут вас', '111 задач ждут вас'])
+  // And so does a word in another case.
+  assert.deepEqual(tutti((n) => RU.fila.askConfirm(n)), ['Отправить 1 боту', 'Отправить 2 ботам', 'Отправить 5 ботам', 'Отправить 11 ботам', 'Отправить 21 боту', 'Отправить 22 ботам', 'Отправить 111 ботам'])
+  // Every list that follows a number has the three forms.
+  for (const [k, v] of Object.entries(RU.n) as [string, any][]) assert.equal((typeof v === 'function' ? v('X') : v).length, 3, k)
+
+  // The strings that are the same as in English are names, signs, and «effort» where there is no room for more.
+  const uguali = (a: any, b: any, via = ''): string[] => Object.keys(a).flatMap((k) => (typeof a[k] === 'string' ? (a[k] === b[k] ? [via + k] : []) : typeof a[k] === 'object' && !Array.isArray(a[k]) ? uguali(a[k], b[k], `${via}${k}.`) : []))
+  assert.deepEqual(uguali(TABELLE.en, RU), ['stat.effort', 'diagramma.pullRequests', 'fila.pNone', 'fila.agentSign', 'colori.nomi.orca', 'lingua.head', 'modelli.shortEg', 'modelli.longEg'])
+
+  // It starts where the first language of the system is Russian, and every language is found by its own name.
+  assert.deepEqual([['ru-RU', 'en'], ['ru'], ['ru_RU'], ['en-GB', 'ru'], ['run'], ['zh-TW'], []].map((l) => linguaDiSistema(l)), ['ru', 'ru', 'ru', 'en', 'en', 'zh-CN', 'en'])
+  for (const l of LINGUE) {
+    const sezione = L.sezioneLingua('ru', (TABELLE as any)[l].lingua)
+    assert.ok(['English', '简体中文', 'Русский', 'language · 语言 · язык'].every((t) => sezione.includes(t)), l)
+    assert.ok(sezione.includes('value="ru" checked'), l)
+  }
+
+  // The worker keeps it, and gives it back in the picture.
+  const { worker } = await monta(finte())
+  const r = await worker.request('regia.lingua', { lingua: 'ru' })
+  assert.equal((r as any).linguaScelta.lingua, 'ru')
+  assert.equal((await worker.request('regia.aggiorna') as any).linguaScelta.lingua, 'ru')
+
+  // The views are drawn in it, and English comes back as it was.
+  const q = quadro() as any, prima = lingua()
+  const inglese = V.panoramica(q, NOW, {})
+  try {
+    impostaLingua('ru')
+    const html = V.panoramica(q, NOW, {})
+    assert.ok(html.includes(T.diagramma.allBots), 'not in Russian')
+    assert.ok(!html.includes('undefined'), html.slice(Math.max(0, html.indexOf('undefined') - 300), html.indexOf('undefined') + 50))
+  } finally {
+    impostaLingua(prima)
+  }
+  assert.equal(V.panoramica(q, NOW, {}), inglese)
+})
+
+test('the words the panel takes from the data follow its language: a pull request on a card, and who wrote a message with no known name', async () => {
+  const V = await import('../panel/viste.js')
+  const { T, TABELLE, impostaLingua, lingua } = await import('../panel/testi.js')
+  const q = quadro() as any, prima = lingua()
+  const senzaNome = (x: any) => x.messaggi.flatMap((m: any) => [m.da, m.a]).filter((c: any) => c.ruolo === 'bot' && !x.bot.some((b: any) => b.nome === c.nome)).map((c: any) => c.nome)
+  assert.ok(senzaNome(q).length && senzaNome(q).every((n: string) => n === 'session'))
+  try {
+    for (const l of Object.keys(TABELLE)) {
+      impostaLingua(l)
+      const qui = V.nellaLingua(q), html = V.tabelle(qui, NOW, {})
+      assert.ok(senzaNome(qui).every((n: string) => n === T.daWorker.session), l)
+      // English says the state and the checks as Orca gives them, as it has always done.
+      assert.ok(html.includes(`PR #87 ${T.board.pr.open}<`), l)
+      assert.ok(html.includes(`${T.pr.checks(l === 'en' ? 'passing' : T.pr.state.finito)}<`), l)
+    }
+  } finally {
+    impostaLingua(prima)
+  }
+})
+
+test('the results of «Apply to bots» follow the language picked while the panel is open', async () => {
+  const G = await import('../panel/gerarchia.js')
+  const { T, TABELLE, impostaLingua, lingua } = await import('../panel/testi.js')
+  const q = quadro() as any
+  const conLivelli = { ...q, gerarchia: G.presetTreLivelli(q) }
+  const prima = lingua()
+  try {
+    for (const l of Object.keys(TABELLE)) {
+      impostaLingua(l)
+      const html = G.gerarchia(conLivelli, NOW, { ger: { esiti: [{ nome: 'Sage', stato: 'saltato' }, { nome: 'Atlas', stato: 'inviata' }] } })
+      for (const t of [T.gerarchia.skipped, T.gerarchia.sent]) assert.ok(html.includes(`<span class="vivo">${t}</span>`), `${l}: ${t}`)
+    }
+  } finally {
+    impostaLingua(prima)
+  }
 })
 
 // ---------- the number of the status bar is the number of the Queue (0.12.5, from pull request 42 by Arkadiy Goykhberg) ----------

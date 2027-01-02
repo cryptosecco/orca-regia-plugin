@@ -162,7 +162,7 @@ test('the preferences box: every option is drawn as a slide switch, a yes or no 
   const [P, M, C, L] = await Promise.all([import('../panel/prefs.js'), import('../panel/models.js'), import('../panel/colors.js'), import('../panel/lingua.js')])
   const html = [L.sezioneLingua('en', T.lingua), M.pannelloPref({}), C.sezioneColori('orca', T.colori), P.sezioneGruppi(true), P.sezioneSposta(false)].join('')
   const input = html.match(/<input [^>]*>/g) ?? []
-  assert.equal(input.length, 2 + 3 + 4 + 1 + 1)
+  assert.equal(input.length, 3 + 3 + 4 + 1 + 1)
   // The whole row is the label, so a click anywhere on it works; prefs.css draws the input inside it.
   assert.equal(html.match(/<label class="pref-r"[^>]*><input /g)?.length, input.length)
   for (const x of input) assert.ok(/type="radio" name=/.test(x) || /type="checkbox" role="switch"/.test(x), x)
@@ -177,11 +177,12 @@ test('the colors section of the preferences lists every template, Orca first and
   const C = await import('../panel/colors.js')
   const { T } = await import('../panel/testi.js')
   const { ZH } = await import('../panel/testi.zh.js')
+  const { RU } = await import('../panel/testi.ru.js')
   const { riquadroPrefs } = await import('../panel/prefs.js')
   assert.equal(C.COLORI_PREDEFINITI, 'orca')
   assert.equal(C.COLORI[0], C.COLORI_PREDEFINITI)
   // The words next to a name say which one is the default, in every language, and only there.
-  for (const [brevi, parola] of [[T.colori.brevi, /default/], [ZH.colori.brevi, /默认/]] as const)
+  for (const [brevi, parola] of [[T.colori.brevi, /default/], [ZH.colori.brevi, /默认/], [RU.colori.brevi, /по умолчанию/]] as const)
     assert.deepEqual(C.COLORI.filter((v: string) => parola.test(brevi[v])), [C.COLORI_PREDEFINITI])
   for (const v of C.COLORI) {
     assert.ok(T.colori.nomi[v], `no name for ${v}`)

@@ -1,13 +1,15 @@
 // The text table of the panel: every sentence, label, tooltip and status word a person reads lives
 // here, in English, the base language. The views (viste.js) and the glue (regia.js) take all their text from `T`.
 // A language is another object with the same keys (strings, or functions that return strings when the text holds
-// values): Simplified Chinese is in testi.zh.js. A key a language does not have falls back to English.
+// values): Simplified Chinese is in testi.zh.js, Russian in testi.ru.js. A key a language does not have falls back to English.
 // `T` is one object for the whole panel and `impostaLingua` refills it in place, so a module that keeps `T` or one of
 // its sections (`const G = T.gerarchia`) reads the new language at its next use, with no reload. A module must not
 // keep a single string of it in a constant, though: a string does not change by itself.
-// Plural pairs are `[one, many]`, used as `plurale(n, ...T.n.agent)`.
+// Words that follow a number are lists, `[one, many]` in English, used as `plurale(n, ...T.n.agent)`. A language with
+// more forms writes more of them (Russian: `[one, few, many]`): plurali.js picks the one that goes with the number.
 import { EDIZIONE } from './edizione.js'
 import { ZH } from './testi.zh.js'
+import { RU } from './testi.ru.js'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -22,7 +24,7 @@ const TESTI = {
   who: 'Who hands work to whom',
   howToRead: 'how to read this',
 
-  // Nouns with a singular and a plural form.
+  // Words that follow a number, with a singular and a plural form.
   n: {
     agent: ['agent', 'agents'],
     agentIs: ['agent is', 'agents are'],
@@ -42,7 +44,15 @@ const TESTI = {
     room: ['room', 'rooms'],
     subAgentWorking: ['sub-agent working', 'sub-agents working'],
     automationOff: ['automation off', 'automations off'],
-    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`]
+    providerAgent: (nome) => [`${nome} agent`, `${nome} agents`],
+    // States after a number: «3 working». The first form is the word of `stato`. `forYou` is the short «waiting on you»,
+    // where there is no room for it: same order, so that the same number takes the same form.
+    working: ['working', 'working'],
+    waitingOnYou: ['waiting on you', 'waiting on you'],
+    idle: ['idle', 'idle'],
+    forYou: ['for you', 'for you'],
+    itemOpen: ['open', 'open'],
+    prOpen: ['open', 'open']
   },
 
   // Time.
@@ -62,7 +72,6 @@ const TESTI = {
   stato: {
     working: 'working',
     waitingOnYou: 'waiting on you',
-    forYou: 'for you',
     // Two states at once: who has something waiting on you and is working meanwhile.
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
     subAgentsBusy: 'sub-agents busy',
@@ -73,14 +82,14 @@ const TESTI = {
     inProgress: 'in progress',
     closed: 'closed',
     blocked: 'blocked',
+    waiting: 'waiting',
     snoozed: 'snoozed',
     paused: 'paused',
     listening: 'listening',
     workersBusy: 'workers busy',
     comingSoon: 'coming soon',
     failed: 'failed',
-    failing: 'failing',
-    open: 'open'
+    failing: 'failing'
   },
 
   // Header: silent while everything arrives; a line shows only when a source is down.
@@ -122,8 +131,8 @@ const TESTI = {
     clearFilter: ' (click to clear the filter)',
     ofWorking: (n, di) => `${n} of ${di} working now`,
     working: 'working',
-    waiting: 'waiting',
-    errors: 'errors',
+    waiting: ['waiting', 'waiting'],
+    errors: ['errors', 'errors'],
     areWaiting: (x) => `${x} waiting on you`,
     inError: (x) => `${x} in error`,
     other: 'other',
@@ -152,6 +161,8 @@ const TESTI = {
     context: 'context',
     cache: 'cache',
     subAgents: 'sub-agents',
+    // The short name of the line, on a narrow card.
+    sub: 'sub',
     // One sub-agent at work whose kind the state file does not say, and how many more are at work than the lines shown.
     subAgent: 'sub-agent',
     subMore: (n) => `+${n} more`,
@@ -415,6 +426,8 @@ const TESTI = {
     twinSent: 'sent',
     twinSending: 'sending…',
     twinFailed: (motivo) => `not sent: ${motivo}`,
+    // It may have arrived: the reason says where to look.
+    twinUnsure: (motivo) => `not confirmed: ${motivo}`,
     // Where a choice goes, said before the click.
     goesToItem: (bot) => `A choice goes to ${bot}, in this item’s chat.`,
     goesToHome: (bot) => `A choice goes to ${bot}, in its Home chat.`,
@@ -796,6 +809,7 @@ const TESTI = {
     oneDomain: 'one domain',
     netClosed: 'closed',
     of: (n) => `of ${n}`,
+    mb: 'MB',
     k: { command: 'command', folder: 'folder', network: 'network', limits: 'limits', elapsed: 'elapsed', memory: 'memory', processes: 'processes' },
     logLater: 'The log is written when the run ends: until then this card is live.',
     log: 'log',
@@ -1158,10 +1172,10 @@ const TESTI = {
       hintsBack: 'The view hints show again, once each.'
     }
   },
-  // The language of the panel: the first section of the preferences (lingua.js). Its title is in both languages, in both tables.
+  // The language of the panel: the first section of the preferences (lingua.js). Its title is in every language, in every table.
   lingua: {
-    head: 'language · 语言',
-    names: { en: 'English', 'zh-CN': '简体中文 (Simplified Chinese)' },
+    head: 'language · 语言 · язык',
+    names: { en: 'English', 'zh-CN': '简体中文 (Simplified Chinese)', ru: 'Русский (Russian)' },
     failed: (reason) => `The language was not saved: ${reason}`
   },
   // The few fixed phrases the worker writes into the data when it has nothing better (a permission request with no
@@ -1172,6 +1186,10 @@ const TESTI = {
     allBots: 'All bots',
     otherBots: 'Other bots',
     ownQueue: 'its own queue',
+    // Who wrote a message, when its name is not known.
+    session: 'session',
+    coordinator: 'coordinator',
+    worker: 'worker',
     workerNamed: (titolo, altri) => `worker «${titolo}»${altri ? ` and ${altri} more` : ''}`,
     projectSummary: (nome, agenti, lavorano) => `project ${nome}: ${agenti} ${agenti === 1 ? 'agent' : 'agents'}, ${lavorano ? `${lavorano} working` : 'idle'}`,
     teamOf: (nome) => `Team ${nome}`
@@ -1190,10 +1208,10 @@ const TESTI = {
 }
 
 /** The languages of the panel, in the order of the preferences. The first one is the base, complete language. */
-export const LINGUE = ['en', 'zh-CN']
+export const LINGUE = ['en', 'zh-CN', 'ru']
 export const linguaValida = (l) => typeof l === 'string' && LINGUE.includes(l)
 /** The tables as they are written, before the fallback and the overrides: the tests compare them. */
-export const TABELLE = { en: TESTI, 'zh-CN': ZH }
+export const TABELLE = { en: TESTI, 'zh-CN': ZH, ru: RU }
 
 const aRami = (x) => typeof x === 'object' && x !== null && !Array.isArray(x)
 /** The table, with the words of edizione.js over it: only the keys named there change. */
@@ -1240,10 +1258,11 @@ export function impostaLingua(nuova) {
 }
 
 /**
- * The language to start from when nobody chose one: Chinese if the first language of the system is Chinese,
+ * The language to start from when nobody chose one: Chinese or Russian if that is the first language of the system,
  * otherwise English. `lingue` is `navigator.languages` (most wanted first).
  */
 export function linguaDiSistema(lingue = globalThis.navigator?.languages ?? [globalThis.navigator?.language]) {
   const prima = String((Array.isArray(lingue) ? lingue[0] : lingue) ?? '').toLowerCase()
-  return prima === 'zh' || prima.startsWith('zh-') || prima.startsWith('zh_') ? 'zh-CN' : 'en'
+  const di = (codice) => prima === codice || prima.startsWith(codice + '-') || prima.startsWith(codice + '_')
+  return di('zh') ? 'zh-CN' : di('ru') ? 'ru' : 'en'
 }

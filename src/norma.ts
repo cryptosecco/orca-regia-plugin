@@ -628,7 +628,7 @@ export function serverNoti(bots: Grezzo[], risposta: Grezzo, prima: ServerNoto[]
 }
 
 /** Le lingue del pannello: le stesse di `LINGUE` in panel/testi.js. */
-export const LINGUE_PANNELLO = ['en', 'zh-CN'] as const
+export const LINGUE_PANNELLO = ['en', 'zh-CN', 'ru'] as const
 /**
  * La lingua scelta per il pannello, com'è nello storage del plugin o nel file condiviso, controllata: una delle
  * lingue del pannello e un istante vero. Qualsiasi altra cosa vale «nessuno ha scelto».
@@ -637,7 +637,8 @@ export function linguaSceltaDa(x: unknown): import('./protocol').LinguaScelta | 
   if (!x || typeof x !== 'object') return null
   const { lingua, quando } = x as { lingua?: unknown; quando?: unknown }
   if (typeof quando !== 'number' || !Number.isFinite(quando) || quando <= 0) return null
-  return lingua === 'en' || lingua === 'zh-CN' ? { lingua, quando } : null
+  const nota = LINGUE_PANNELLO.find((l) => l === lingua)
+  return nota ? { lingua: nota, quando } : null
 }
 
 /** La scelta del menu «Paired servers», com'è nello storage: `*` (tutti), un server, o niente (spento, il default). */

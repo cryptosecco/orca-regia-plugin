@@ -52,7 +52,13 @@ export const ZH = {
     room: due('个房间'),
     subAgentWorking: due('个子智能体工作中'),
     automationOff: due('个自动化已关闭'),
-    providerAgent: (nome) => due(`个 ${nome} 智能体`)
+    providerAgent: (nome) => due(`个 ${nome} 智能体`),
+    working: due('工作中'),
+    waitingOnYou: due('等你处理'),
+    idle: due('空闲'),
+    forYou: due('待你'),
+    itemOpen: due('未完成'),
+    prOpen: due('未完成')
   },
 
   tempo: {
@@ -69,7 +75,6 @@ export const ZH = {
   stato: {
     working: '工作中',
     waitingOnYou: '等你处理',
-    forYou: '待你',
     both: (lavora, aspetta) => `${lavora} · ${aspetta}`,
     subAgentsBusy: '子智能体忙碌',
     done: '已完成',
@@ -79,14 +84,14 @@ export const ZH = {
     inProgress: '进行中',
     closed: '已关闭',
     blocked: '受阻',
+    waiting: '等待中',
     snoozed: '已推迟',
     paused: '已暂停',
     listening: '待命',
     workersBusy: 'Worker 忙碌',
     comingSoon: '即将加入',
     failed: '失败',
-    failing: '未通过',
-    open: '未完成'
+    failing: '未通过'
   },
 
   fonti: {
@@ -123,8 +128,8 @@ export const ZH = {
     clearFilter: '（点击清除筛选）',
     ofWorking: (n, di) => `${di}中 ${n} 个正在工作`,
     working: '工作中',
-    waiting: '等待中',
-    errors: '出错',
+    waiting: due('等待中'),
+    errors: due('出错'),
     areWaiting: (x) => `${x}在等你`,
     inError: (x) => `${x}出错`,
     other: '其他',
@@ -152,6 +157,7 @@ export const ZH = {
     context: '上下文',
     cache: '缓存',
     subAgents: '子智能体',
+    sub: '子智能体',
     subAgent: '子智能体',
     subMore: (n) => `另有 ${n} 个`,
     agent: '智能体',
@@ -490,6 +496,7 @@ export const ZH = {
     twinSent: '已发送',
     twinSending: '发送中…',
     twinFailed: (motivo) => `未发送：${motivo}`,
+    twinUnsure: (motivo) => `未确认：${motivo}`,
     goesToItem: (bot) => `你的选择会发送给 ${bot}，在这个事项的聊天里。`,
     goesToHome: (bot) => `你的选择会发送给 ${bot}，在它的 Home 聊天里。`,
     goesNowhere: (chi) => `这里不会发送任何内容：选择会复制你的回答并打开 ${chi} 的聊天。`,
@@ -745,6 +752,7 @@ export const ZH = {
     oneDomain: '一个域名',
     netClosed: '关闭',
     of: (n) => `共 ${n}`,
+    mb: 'MB',
     k: { command: '命令', folder: '文件夹', network: '网络', limits: '限制', elapsed: '已用时', memory: '内存', processes: '进程' },
     logLater: '日志在运行结束时写入：在此之前这张卡片是实时的。',
     log: '日志',
@@ -1094,8 +1102,8 @@ export const ZH = {
     }
   },
   lingua: {
-    head: 'language · 语言',
-    names: { en: 'English（英文）', 'zh-CN': '简体中文' },
+    head: 'language · 语言 · язык',
+    names: { en: 'English（英文）', 'zh-CN': '简体中文', ru: 'Русский（俄文）' },
     failed: (reason) => `语言没有保存：${reason}`
   },
   daWorker: {
@@ -1104,6 +1112,9 @@ export const ZH = {
     allBots: '所有 Bot',
     otherBots: '其他 Bot',
     ownQueue: '它自己的队列',
+    session: '会话',
+    coordinator: '协调者',
+    worker: 'Worker',
     workerNamed: (titolo, altri) => `Worker «${titolo}»${altri ? ` 等 ${altri + 1} 个` : ''}`,
     projectSummary: (nome, agenti, lavorano) => `项目 ${nome}：${agenti} 个智能体，${lavorano ? `${lavorano} 个工作中` : '空闲'}`,
     teamOf: (nome) => `${nome} 团队`

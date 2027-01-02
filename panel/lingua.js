@@ -1,8 +1,9 @@
 // La lingua del pannello: la prima sezione del riquadro «preferences», e dove resta la scelta. Le parole stanno in
-// testi.js (inglese, la lingua di base) e testi.zh.js (cinese semplificato); qui si decide quale delle due mostrare.
+// testi.js (inglese, la lingua di base), testi.zh.js (cinese semplificato) e testi.ru.js (russo); qui si decide quale
+// mostrare.
 //
-// Da dove si parte: dall'ultima scelta, se qualcuno ha scelto; se no dalla lingua del sistema, cinese se è cinese e
-// inglese in ogni altro caso (`linguaDiSistema`).
+// Da dove si parte: dall'ultima scelta, se qualcuno ha scelto; se no dalla lingua del sistema se è cinese o
+// russo, e inglese in ogni altro caso (`linguaDiSistema`).
 //
 // Dove resta la scelta: la tiene il worker (`regia.lingua`), nello storage del plugin, come `{ lingua, quando }`.
 // Così vale dopo un riavvio, e per ogni pannello aperto: il worker la rimette in ogni quadro (`q.linguaScelta`), e un
@@ -29,7 +30,7 @@ export function sceltaValida(x) {
 
 /**
  * La sezione della lingua nel riquadro «preferences» (prefs.js): una riga per lingua, accesa quella in uso. `t` è il blocco
- * `lingua` di testi.js: il titolo è nelle due lingue, e ogni lingua porta il suo nome, così la ritrova anche chi non
+ * `lingua` di testi.js: il titolo è in tutte le lingue, e ogni lingua porta il suo nome, così la ritrova anche chi non
  * legge quella a schermo.
  */
 export function sezioneLingua(attuale, t) {

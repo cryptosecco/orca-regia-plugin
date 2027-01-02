@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The panel in Russian.** "Русский" in the **language** section of the preferences; a system whose first language is Russian starts in it. Counts take the three Russian forms (1, 2, 5). What is sent to bots, the notifications, the status bar and the plugin's settings stay in English, as in Chinese.
+
+### Fixed
+
+- **In Chinese, a choice that may have arrived read "not sent, you can try again".** When the worker does not answer in time the choice may have reached the bot, and the panel must send you to the chat first. It told the two cases apart by an English sentence; now the answer carries a flag (issue 48). The line of another item of the same row says "not confirmed" too, in every language.
+- **Words left in English in Chinese.** The results of "Apply to bots", "cache" and "sub" on a narrow card, the state of a pull request and of its checks on a bot's card, the seconds of a sandbox run's limits, an item that is "waiting", the tag "worker" in the Office list, and "session", "coordinator" and "worker" in place of an unknown name in Flows now follow the language of the panel.
+
 ## 0.13.3 — 2027-01-01
 
 A click could answer the wrong question. This version stops the click when the buttons have just moved under your pointer; it does not stop every wrong click, and the limits below say which ones still get through. It asks for the same capabilities and settings as 0.13.2, so updating needs no new approval; it runs no new command, sends nothing new and remembers nothing new.
