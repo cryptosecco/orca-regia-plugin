@@ -2525,7 +2525,7 @@ const DODICI = { item: `${ATLAS}:demo-12`, evento: 'ev-12', q: 0, o: 1 }
 /** The «Send choices to» menu set to a bot, as the plugin's storage keeps it. */
 const scelto = (b: { id: string; name: string }) => ({ 'scelte.bot': { id: b.id, nome: b.name } })
 
-test('the manifest adds nothing to what 0.8.4 contributed: same capabilities, execution, settings, commands, panels, events', async () => {
+test('the full page preserves the existing capabilities, execution, settings and sidebar', async () => {
   // The bot that receives choices is picked in the panel and kept in the plugin's storage, not in a setting:
   // a new setting would count as more access, and Orca would ask everyone to approve the update again.
   const { readFileSync } = await import('node:fs')
@@ -2536,7 +2536,15 @@ test('the manifest adds nothing to what 0.8.4 contributed: same capabilities, ex
   assert.deepEqual(Object.keys(m.contributes).sort(), ['commands', 'events', 'panels', 'settings', 'statusBarItems'])
   // No hooks: Regia never blocks or rewrites what Orca or an agent does.
   assert.equal('hooks' in m.contributes, false)
-  assert.equal(m.engines.orca, '>=1.4.259')
+  assert.equal(m.engines.orca, '>=1.4.330')
+  assert.equal(m.contributes.panels.length, 2)
+  const [sidebar, page] = m.contributes.panels
+  assert.equal(sidebar.id, 'regia')
+  assert.equal(sidebar.placement ?? 'sidebar', 'sidebar')
+  assert.equal(page.id, 'regia-page')
+  assert.equal(page.placement, 'page')
+  assert.equal(page.entry, sidebar.entry)
+  assert.equal(page.ui, 'html')
 })
 
 test('choices, no bot picked: a click sends nothing; the panel copies the answer and opens the chat', async () => {
